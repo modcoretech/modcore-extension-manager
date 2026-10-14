@@ -2,7 +2,7 @@
  * profiles.js – modcore Profile Data Layer (Shared & Optimized)
  */
 
-'use me strict';
+'use strict';
 
 const PROFILES_STORAGE_KEY = 'em_profiles';
 
