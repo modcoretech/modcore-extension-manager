@@ -409,12 +409,11 @@ export function toggleExtension(extensionId, enable, buttonElement) {
 
 export function openDetailsPage(extensionId) {
     try {
-        const url = new URL('../safety-center/safety-center.html', window.location.href);
-        url.searchParams.set('id', extensionId);
-        chrome.tabs.create({ url: url.href });
+        const url = `chrome://extensions/?id=${encodeURIComponent(extensionId)}`;
+        chrome.tabs.create({ url });
     } catch (e) {
         console.error('openDetailsPage error:', e);
-        Status.error('Failed to open details page.');
+        Status.error('Failed to open extension details.');
     }
 }
 
