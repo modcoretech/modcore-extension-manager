@@ -17,23 +17,15 @@ import {
 } from '../../shared/profiles.js';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
+
 export const DEFAULT_ICON_PLACEHOLDER = '../../shared/assets/icons/svg/updatelogo.svg';
 
-export const ICON = Object.freeze({
-    delete:    '../../shared/assets/icons/svg/trash.svg',
-    add:       '../../shared/assets/icons/svg/plus.svg',
-    profiles:  '../../shared/assets/icons/svg/profiles.svg',
-    configure: '../../shared/assets/icons/svg/settings.svg',
-});
+const Status = (typeof window !== 'undefined' && window.Status) || {
+    success: () => {}, error: () => {}, info: () => {}, bar: () => {}
+};
 
-// Safe Status fallback so the popup never hard-crashes if the external status script fails
-const Status = /*@__PURE__*/ (() => {
-    if (typeof window !== 'undefined' && window.Status) return window.Status;
-    const noop = () => {};
-    return { success: noop, error: noop, info: noop, bar: noop };
-})();
+// ─── DOM cache ───────────────────────────────────────────────────────────────
 
-// ─── DOM cache ────────────────────────────────────────────────────────────────
 export const el = {
     loadingIndicator:       document.getElementById('loading-indicator'),
     extensionList:          document.getElementById('extension-list'),
@@ -55,37 +47,52 @@ export const el = {
     helpModalCloseButton:   document.querySelector('#help-modal .modal-close-button'),
     rowTemplate:            document.getElementById('extension-row-template'),
     contextMenu:            document.getElementById('extension-context-menu'),
+    profileSwitcherBtn:     document.getElementById('profile-switcher-btn'),
+    profileSwitcherPopover: document.getElementById('profile-switcher-popover'),
 };
 
-// ─── Session state ────────────────────────────────────────────────────────────
-let searchDebounceTimer        = null;
-export let allFetchedExtensions = [];
-export let extensionMap         = new Map();
-export let selectedExtensionIds = new Set();
-let fuse                       = null;
-let contextMenuExtensionId     = null;
+// ─── Session state ───────────────────────────────────────────────────────────
 
-// ═════════════════════════════════════════════════════════════════════════════
-// UTILITIES
-// ═════════════════════════════════════════════════════════════════════════════
+let searchDebounceTimer          = null;
+export let allFetchedExtensions  = [];
+export let extensionMap          = new Map();
+export let selectedExtensionIds  = new Set();
+let fuse                         = null;
+let contextMenuExtensionId       = null;
+
+// Ordering state — loaded once at init, mutated locally by pin/move helpers.
+let pinnedIds  = [];
+let reorderIds = [];
+
+// ─── Utilities ───────────────────────────────────────────────────────────────
 
 export function sanitizeText(str) {
     if (str === null || str === undefined) return '';
     return String(str);
 }
 
-export function makeImg(src, extraClass = '') {
-    const img = document.createElement('img');
-    img.src = src;
-    img.alt = '';
-    img.setAttribute('aria-hidden', 'true');
-    if (extraClass) img.className = extraClass;
-    return img;
+function makeMenuIcon(iconName) {
+    const span = document.createElement('span');
+    span.className = `icon icon-${iconName}`;
+    span.setAttribute('aria-hidden', 'true');
+    return span;
 }
 
-// ═════════════════════════════════════════════════════════════════════════════
-// HELP DIALOG
-// ═════════════════════════════════════════════════════════════════════════════
+function makeMenuItem({ action, iconName, label, extensionId, danger = false }) {
+    const btn = document.createElement('button');
+    btn.className = danger ? 'menu-item danger' : 'menu-item';
+    btn.type = 'button';
+    btn.dataset.action = action;
+    if (extensionId) btn.dataset.extensionId = extensionId;
+    btn.setAttribute('role', 'menuitem');
+    btn.appendChild(makeMenuIcon(iconName));
+    const span = document.createElement('span');
+    span.textContent = label;
+    btn.appendChild(span);
+    return btn;
+}
+
+// ─── Help dialog ─────────────────────────────────────────────────────────────
 
 export function initDialogs() {
     el.helpModalTrigger?.addEventListener('click', () => el.helpModal?.showModal());
@@ -94,26 +101,130 @@ export function initDialogs() {
 
 export function openHelpModal() { el.helpModal?.showModal(); }
 
-// ═════════════════════════════════════════════════════════════════════════════
-// LOADING
-// ═════════════════════════════════════════════════════════════════════════════
+// ─── Loading ─────────────────────────────────────────────────────────────────
 
 export function showLoading() {
-    if (el.loadingIndicator) {
-        el.loadingIndicator.style.display = 'flex';
-        el.loadingIndicator.setAttribute('aria-hidden', 'false');
-    }
+    if (!el.loadingIndicator) return;
+    el.loadingIndicator.style.display = 'flex';
+    el.loadingIndicator.setAttribute('aria-hidden', 'false');
 }
+
 export function hideLoading() {
-    if (el.loadingIndicator) {
-        el.loadingIndicator.style.display = 'none';
-        el.loadingIndicator.setAttribute('aria-hidden', 'true');
+    if (!el.loadingIndicator) return;
+    el.loadingIndicator.style.display = 'none';
+    el.loadingIndicator.setAttribute('aria-hidden', 'true');
+}
+
+// ─── Pin / reorder persistence ───────────────────────────────────────────────
+
+async function loadPinAndReorder() {
+    try {
+        const data = await chrome.storage.local.get(['em_pin', 'em_reorder']);
+        pinnedIds  = Array.isArray(data.em_pin)     ? data.em_pin.filter(id => typeof id === 'string')     : [];
+        reorderIds = Array.isArray(data.em_reorder) ? data.em_reorder.filter(id => typeof id === 'string') : [];
+    } catch (e) {
+        console.error('loadPinAndReorder error:', e);
+        pinnedIds = [];
+        reorderIds = [];
     }
 }
 
-// ═════════════════════════════════════════════════════════════════════════════
-// EXTENSION DATA
-// ═════════════════════════════════════════════════════════════════════════════
+async function savePin() {
+    try { await chrome.storage.local.set({ em_pin: pinnedIds }); }
+    catch (e) { console.error('savePin error:', e); Status.error('Could not update pin.'); }
+}
+
+async function saveReorder() {
+    try { await chrome.storage.local.set({ em_reorder: reorderIds }); }
+    catch (e) { console.error('saveReorder error:', e); Status.error('Could not reorder extensions.'); }
+}
+
+async function togglePin(extensionId) {
+    const idx = pinnedIds.indexOf(extensionId);
+    if (idx >= 0) pinnedIds.splice(idx, 1);
+    else          pinnedIds.unshift(extensionId);
+    await savePin();
+    renderExtensionList();
+    flashExtensionRow(extensionId);
+}
+
+/**
+ * Current canonical order across ALL extensions (respects pin + reorder + alpha).
+ */
+function computeFullOrder() {
+    const list = allFetchedExtensions.slice();
+    const pinIndex = new Map();
+    pinnedIds.forEach((id, i) => pinIndex.set(id, i));
+    const orderIndex = new Map();
+    reorderIds.forEach((id, i) => orderIndex.set(id, i));
+
+    list.sort((a, b) => {
+        const aPin = pinIndex.get(a.id);
+        const bPin = pinIndex.get(b.id);
+        if (aPin !== undefined && bPin !== undefined) return aPin - bPin;
+        if (aPin !== undefined) return -1;
+        if (bPin !== undefined) return 1;
+
+        const aOrd = orderIndex.get(a.id);
+        const bOrd = orderIndex.get(b.id);
+        if (aOrd !== undefined && bOrd !== undefined) return aOrd - bOrd;
+        if (aOrd !== undefined) return -1;
+        if (bOrd !== undefined) return 1;
+
+        return a._searchName.localeCompare(b._searchName, undefined, { sensitivity: 'base' });
+    });
+
+    return list.map(e => e.id);
+}
+
+/**
+ * Move up / down one step in the *currently displayed* list.
+ * No-ops at boundaries and when the swap would cross the pin group boundary.
+ */
+async function moveExtension(extensionId, direction) {
+    const displayed = filterAndSortExtensions(allFetchedExtensions);
+    const idx = displayed.findIndex(e => e.id === extensionId);
+    if (idx < 0) return;
+
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= displayed.length) return;
+
+    const targetId = displayed[targetIdx].id;
+    const aPinned = pinnedIds.includes(extensionId);
+    const bPinned = pinnedIds.includes(targetId);
+    if (aPinned !== bPinned) return;
+
+    if (aPinned) {
+        const a = pinnedIds.indexOf(extensionId);
+        const b = pinnedIds.indexOf(targetId);
+        if (a < 0 || b < 0) return;
+        [pinnedIds[a], pinnedIds[b]] = [pinnedIds[b], pinnedIds[a]];
+        await savePin();
+    } else {
+        const fullOrder = computeFullOrder();
+        const a = fullOrder.indexOf(extensionId);
+        const b = fullOrder.indexOf(targetId);
+        if (a < 0 || b < 0) return;
+        [fullOrder[a], fullOrder[b]] = [fullOrder[b], fullOrder[a]];
+        reorderIds = fullOrder;
+        await saveReorder();
+    }
+
+    renderExtensionList();
+    flashExtensionRow(extensionId);
+}
+
+function flashExtensionRow(extensionId) {
+    const row = el.extensionList?.querySelector(`.extension-item[data-extension-id="${extensionId}"]`);
+    if (!row) return;
+    row.classList.remove('flash');
+    // Force reflow so the animation restarts if it's already running.
+    void row.offsetWidth;
+    row.classList.add('flash');
+    setTimeout(() => row.classList.remove('flash'), 800);
+}
+
+// ─── Extension data ──────────────────────────────────────────────────────────
 
 export function fetchAllExtensions() {
     return new Promise((resolve, reject) => {
@@ -141,11 +252,11 @@ function rebuildFuse(extensions) {
     });
 }
 
-export async function filterAndSortExtensions(extensions) {
+export function filterAndSortExtensions(extensions) {
     const search    = (el.searchInput?.value ?? '').trim();
     const statusVal = el.statusFilter?.value ?? 'all';
 
-    let filtered = extensions;
+    let filtered = extensions.slice();
     if (statusVal === 'enabled')  filtered = filtered.filter(ext => ext.enabled);
     if (statusVal === 'disabled') filtered = filtered.filter(ext => !ext.enabled);
 
@@ -154,14 +265,29 @@ export async function filterAndSortExtensions(extensions) {
         filtered = filtered.filter(ext => matchedIds.has(ext.id));
     }
 
-    return filtered.sort((a, b) =>
-        a._searchName.localeCompare(b._searchName, undefined, { sensitivity: 'base' })
-    );
+    const pinIndex = new Map();
+    pinnedIds.forEach((id, i) => pinIndex.set(id, i));
+    const orderIndex = new Map();
+    reorderIds.forEach((id, i) => orderIndex.set(id, i));
+
+    return filtered.sort((a, b) => {
+        const aPin = pinIndex.get(a.id);
+        const bPin = pinIndex.get(b.id);
+        if (aPin !== undefined && bPin !== undefined) return aPin - bPin;
+        if (aPin !== undefined) return -1;
+        if (bPin !== undefined) return 1;
+
+        const aOrd = orderIndex.get(a.id);
+        const bOrd = orderIndex.get(b.id);
+        if (aOrd !== undefined && bOrd !== undefined) return aOrd - bOrd;
+        if (aOrd !== undefined) return -1;
+        if (bOrd !== undefined) return 1;
+
+        return a._searchName.localeCompare(b._searchName, undefined, { sensitivity: 'base' });
+    });
 }
 
-// ═════════════════════════════════════════════════════════════════════════════
-// EXTENSION LIST RENDERING
-// ═════════════════════════════════════════════════════════════════════════════
+// ─── Extension list rendering ────────────────────────────────────────────────
 
 function buildExtensionRow(ext) {
     const template = el.rowTemplate;
@@ -175,13 +301,11 @@ function buildExtensionRow(ext) {
     node.dataset.extensionId = ext.id;
     node.classList.toggle('selected', isSelected);
 
-    // Checkbox
     const cb = node.querySelector('.extension-select-checkbox');
     cb.dataset.extensionId = ext.id;
     cb.checked = isSelected;
     cb.setAttribute('aria-label', `Select ${safeName}`);
 
-    // Icon
     const iconImg = node.querySelector('.extension-icon');
     const bestIcon = ext.icons?.length
         ? ext.icons.reduce((a, b) => (b.size > a.size ? b : a))
@@ -192,12 +316,10 @@ function buildExtensionRow(ext) {
         iconImg.src = DEFAULT_ICON_PLACEHOLDER;
     };
 
-    // Name
     const nameEl = node.querySelector('.extension-name');
     nameEl.title = safeName;
     nameEl.textContent = safeName;
 
-    // Toggle button
     const toggleBtn = node.querySelector('.toggle-button');
     const toggleLabelSpan = toggleBtn.querySelector('.toggle-button-label');
     const actionWord = ext.enabled ? 'Disable' : 'Enable';
@@ -216,25 +338,14 @@ function buildExtensionRow(ext) {
         toggleBtn.setAttribute('aria-label', msg);
     }
 
-    // Details button
     const detailsBtn = node.querySelector('.details-button');
     detailsBtn.title = `View details for ${safeName}`;
     detailsBtn.setAttribute('aria-label', `View details for ${safeName}`);
     detailsBtn.dataset.extensionId = ext.id;
 
-    // "More" overflow button
     const moreBtn = node.querySelector('.more-button');
-    const hasOptions   = Boolean(ext.optionsUrl);
-    const canUninstall = userManaged;
-    if (!hasOptions && !canUninstall) {
-        moreBtn.disabled = true;
-        const msg = `${safeName} has no available actions.`;
-        moreBtn.title = msg;
-        moreBtn.setAttribute('aria-label', msg);
-    } else {
-        moreBtn.title = `More actions for ${safeName}`;
-        moreBtn.setAttribute('aria-label', `More actions for ${safeName}`);
-    }
+    moreBtn.title = `More actions for ${safeName}`;
+    moreBtn.setAttribute('aria-label', `More actions for ${safeName}`);
     moreBtn.dataset.extensionId = ext.id;
 
     return node;
@@ -247,11 +358,11 @@ function updateListStatus(count) {
         : `${count} extension${count === 1 ? '' : 's'} displayed.`;
 }
 
-export async function renderExtensionList() {
+export function renderExtensionList() {
     try {
         if (!el.extensionList) { hideLoading(); return; }
 
-        const filteredExtensions = await filterAndSortExtensions(allFetchedExtensions);
+        const filteredExtensions = filterAndSortExtensions(allFetchedExtensions);
         const total = filteredExtensions.length;
 
         if (total === 0) {
@@ -327,7 +438,7 @@ export async function refreshExtensionDataAndRender() {
         }
         rebuildFuse(allFetchedExtensions);
         await cleanupOrphanedProfileEntries(new Set(allFetchedExtensions.map(e => e.id)));
-        await renderExtensionList();
+        renderExtensionList();
     } catch (e) {
         hideLoading();
         Status.bar(`Error fetching extensions: ${e?.message ?? 'Unknown error'}`);
@@ -335,9 +446,7 @@ export async function refreshExtensionDataAndRender() {
     }
 }
 
-// ═════════════════════════════════════════════════════════════════════════════
-// EXTENSION ACTION DELEGATION
-// ═════════════════════════════════════════════════════════════════════════════
+// ─── Row actions ─────────────────────────────────────────────────────────────
 
 export function handleExtensionListClick(event) {
     const target = event.target;
@@ -366,7 +475,7 @@ export function handleExtensionListClick(event) {
 
 export function toggleExtension(extensionId, enable, buttonElement) {
     showLoading();
-    chrome.management.setEnabled(extensionId, enable, async () => {
+    chrome.management.setEnabled(extensionId, enable, () => {
         try {
             hideLoading();
             if (chrome.runtime.lastError) {
@@ -379,7 +488,7 @@ export function toggleExtension(extensionId, enable, buttonElement) {
             if (ext) ext.enabled = enable;
 
             if ((el.statusFilter?.value ?? 'all') !== 'all') {
-                await refreshExtensionDataAndRender();
+                refreshExtensionDataAndRender();
                 return;
             }
 
@@ -396,8 +505,9 @@ export function toggleExtension(extensionId, enable, buttonElement) {
                 btn.classList.toggle('button-success', !enable);
                 const labelSpan = btn.querySelector('.toggle-button-label');
                 if (labelSpan) labelSpan.textContent = actionWord;
+                flashExtensionRow(extensionId);
             } else {
-                await renderExtensionList();
+                renderExtensionList();
             }
         } catch (e) {
             hideLoading();
@@ -409,8 +519,7 @@ export function toggleExtension(extensionId, enable, buttonElement) {
 
 export function openDetailsPage(extensionId) {
     try {
-        const url = `chrome://extensions/?id=${encodeURIComponent(extensionId)}`;
-        chrome.tabs.create({ url });
+        chrome.tabs.create({ url: `chrome://extensions/?id=${encodeURIComponent(extensionId)}` });
     } catch (e) {
         console.error('openDetailsPage error:', e);
         Status.error('Failed to open extension details.');
@@ -436,7 +545,7 @@ export function uninstallExtension(extensionId) {
     const safeName = sanitizeText(ext?.name ?? 'this extension');
 
     showLoading();
-    chrome.management.uninstall(extensionId, { showConfirmDialog: false }, async () => {
+    chrome.management.uninstall(extensionId, { showConfirmDialog: false }, () => {
         try {
             hideLoading();
             if (chrome.runtime.lastError) {
@@ -444,8 +553,8 @@ export function uninstallExtension(extensionId) {
             } else {
                 Status.success(`"${safeName}" uninstalled.`);
                 selectedExtensionIds.delete(extensionId);
-                await refreshExtensionDataAndRender();
-                await registerKeyboardShortcuts();
+                refreshExtensionDataAndRender();
+                registerKeyboardShortcuts();
             }
         } catch (e) {
             hideLoading();
@@ -455,13 +564,7 @@ export function uninstallExtension(extensionId) {
     });
 }
 
-// ═════════════════════════════════════════════════════════════════════════════
-// EXTENSION "MORE" CONTEXT MENU
-//
-// Uses a native <dialog> with showModal() so it renders in the top layer.
-// This is required for Chrome extension popups: absolutely/fixed-positioned
-// siblings of the popup container get clipped by the popup's own rendering.
-// ═════════════════════════════════════════════════════════════════════════════
+// ─── Extension "more" menu (native <dialog>) ─────────────────────────────────
 
 function buildExtensionContextMenu(ext) {
     const menu = el.contextMenu;
@@ -469,39 +572,47 @@ function buildExtensionContextMenu(ext) {
     menu.replaceChildren();
 
     if (ext.optionsUrl) {
-        const optBtn = document.createElement('button');
-        optBtn.className = 'menu-item';
-        optBtn.type = 'button';
-        optBtn.dataset.action = 'options';
-        optBtn.dataset.extensionId = ext.id;
-        optBtn.setAttribute('role', 'menuitem');
-        optBtn.appendChild(makeImg(ICON.configure));
-        const sp = document.createElement('span');
-        sp.textContent = 'Options';
-        optBtn.appendChild(sp);
-        menu.appendChild(optBtn);
+        menu.appendChild(makeMenuItem({
+            action: 'options', iconName: 'settings', label: 'Options', extensionId: ext.id
+        }));
+    }
+
+    const isPinned = pinnedIds.includes(ext.id);
+    menu.appendChild(makeMenuItem({
+        action: 'pin', iconName: 'pin',
+        label: isPinned ? 'Unpin' : 'Pin', extensionId: ext.id
+    }));
+
+    // Move up/down — only shown when actually applicable.
+    const displayed = filterAndSortExtensions(allFetchedExtensions);
+    const idx = displayed.findIndex(e => e.id === ext.id);
+    const selfPinned = isPinned;
+
+    const prev = idx > 0 ? displayed[idx - 1] : null;
+    const next = idx >= 0 && idx < displayed.length - 1 ? displayed[idx + 1] : null;
+
+    const canMoveUp   = prev && (pinnedIds.includes(prev.id) === selfPinned);
+    const canMoveDown = next && (pinnedIds.includes(next.id) === selfPinned);
+
+    if (canMoveUp) {
+        menu.appendChild(makeMenuItem({
+            action: 'move-up', iconName: 'arrow-up', label: 'Move up', extensionId: ext.id
+        }));
+    }
+    if (canMoveDown) {
+        menu.appendChild(makeMenuItem({
+            action: 'move-down', iconName: 'arrow-down', label: 'Move down', extensionId: ext.id
+        }));
     }
 
     if (ext.mayDisable !== false) {
-        const delBtn = document.createElement('button');
-        delBtn.className = 'menu-item danger';
-        delBtn.type = 'button';
-        delBtn.dataset.action = 'delete';
-        delBtn.dataset.extensionId = ext.id;
-        delBtn.setAttribute('role', 'menuitem');
-        delBtn.appendChild(makeImg(ICON.delete));
-        const sp = document.createElement('span');
-        sp.textContent = 'Uninstall';
-        delBtn.appendChild(sp);
-        menu.appendChild(delBtn);
+        menu.appendChild(makeMenuItem({
+            action: 'delete', iconName: 'trash', label: 'Uninstall',
+            extensionId: ext.id, danger: true
+        }));
     }
 }
 
-/**
- * Position the dialog near the anchor button.
- * Dialogs with showModal() are positioned via top/left (we've disabled the
- * UA's default margin:auto centering in CSS).
- */
 function positionContextMenu(anchorBtn) {
     const menu = el.contextMenu;
     if (!menu) return;
@@ -527,19 +638,15 @@ export function toggleExtensionContextMenu(anchorBtn, extensionId) {
     const menu = el.contextMenu;
     if (!menu) return;
 
-    // Same anchor & menu open → close (toggle).
     if (menu.open && contextMenuExtensionId === extensionId) {
         closeExtensionContextMenu();
         return;
     }
-
-    // Different anchor while another menu is open → swap.
     if (menu.open) menu.close();
 
     const ext = extensionMap.get(extensionId);
     if (!ext) return;
 
-    // Reset aria on the previous anchor if we're switching rows.
     if (contextMenuExtensionId && contextMenuExtensionId !== extensionId) {
         el.extensionList
             ?.querySelector(`.more-button[data-extension-id="${contextMenuExtensionId}"]`)
@@ -554,24 +661,19 @@ export function toggleExtensionContextMenu(anchorBtn, extensionId) {
 
     menu.showModal();
     positionContextMenu(anchorBtn);
-
-    // Give keyboard users a focus target inside the menu.
     menu.querySelector('.menu-item')?.focus({ preventScroll: true });
 }
 
 export function closeExtensionContextMenu() {
     const menu = el.contextMenu;
-    if (!menu || !menu.open) return;
-    menu.close(); // triggers 'close' event → resets state
+    if (menu?.open) menu.close();
 }
 
 function setupExtensionContextMenu() {
     const menu = el.contextMenu;
     if (!menu) return;
 
-    // Menu item clicks + backdrop click (closes when clicking outside the dialog).
     menu.addEventListener('click', event => {
-        // Clicked the backdrop (dialog itself) → close.
         if (event.target === menu) {
             closeExtensionContextMenu();
             return;
@@ -580,11 +682,16 @@ function setupExtensionContextMenu() {
         if (!btn) return;
         const { action, extensionId } = btn.dataset;
         closeExtensionContextMenu();
-        if (action === 'options') openOptionsPage(extensionId);
-        else if (action === 'delete') uninstallExtension(extensionId);
+
+        switch (action) {
+            case 'options':   openOptionsPage(extensionId); break;
+            case 'delete':    uninstallExtension(extensionId); break;
+            case 'pin':       togglePin(extensionId); break;
+            case 'move-up':   moveExtension(extensionId, 'up'); break;
+            case 'move-down': moveExtension(extensionId, 'down'); break;
+        }
     });
 
-    // Reset state whenever the dialog closes (Escape, close(), backdrop).
     menu.addEventListener('close', () => {
         menu.replaceChildren();
         menu.style.left = '';
@@ -599,13 +706,115 @@ function setupExtensionContextMenu() {
     });
 }
 
-// ═════════════════════════════════════════════════════════════════════════════
-// BULK ACTIONS
-// ═════════════════════════════════════════════════════════════════════════════
+// ─── Menu popovers (shared positioning helper) ───────────────────────────────
+
+async function openMenuPopover(popover, anchorBtn, preferredDirection = 'below') {
+    if (!popover || !anchorBtn) return;
+
+    // Measure without flashing at (0, 0).
+    popover.style.visibility = 'hidden';
+    popover.showPopover();
+
+    const anchorRect = anchorBtn.getBoundingClientRect();
+    const popRect    = popover.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth;
+    const vh = document.documentElement.clientHeight;
+
+    let openBelow;
+    if (preferredDirection === 'below') {
+        openBelow = true;
+    } else if (preferredDirection === 'above') {
+        openBelow = false;
+    } else {
+        // 'auto' — prefer above if space is tight above AND more space below.
+        openBelow = (anchorRect.top < popRect.height + 8) && ((vh - anchorRect.bottom) > anchorRect.top);
+    }
+
+    let top  = openBelow ? anchorRect.bottom + 4 : anchorRect.top - popRect.height - 4;
+    let left = anchorRect.left;
+
+    if (top < 4) top = 4;
+    if (top + popRect.height > vh - 4) top = Math.max(4, vh - popRect.height - 4);
+    if (left + popRect.width > vw - 4) left = Math.max(4, vw - popRect.width - 4);
+
+    popover.style.left = `${left}px`;
+    popover.style.top  = `${top}px`;
+    popover.style.visibility = '';
+
+    popover.querySelector('.menu-item')?.focus({ preventScroll: true });
+}
+
+function bindPopoverToggle(popover, btn) {
+    popover.addEventListener('toggle', event => {
+        btn.setAttribute('aria-expanded', String(event.newState === 'open'));
+    });
+}
+
+// ─── Profile switcher popover ────────────────────────────────────────────────
+
+async function populateProfileSwitcherPopover() {
+    const popover = el.profileSwitcherPopover;
+    if (!popover) return;
+    popover.replaceChildren();
+
+    const { profiles } = await loadProfileStore();
+    const orderedIds = await getOrderedProfileIds();
+
+    if (orderedIds.length === 0) {
+        const placeholder = document.createElement('div');
+        placeholder.className = 'context-menu-placeholder';
+        placeholder.setAttribute('role', 'status');
+        placeholder.textContent = 'No profiles yet.';
+        popover.appendChild(placeholder);
+        return;
+    }
+
+    for (const profileId of orderedIds) {
+        const profile = profiles[profileId];
+        if (!profile) continue;
+
+        const btn = document.createElement('button');
+        btn.className = 'menu-item';
+        btn.type = 'button';
+        btn.setAttribute('role', 'menuitem');
+        btn.appendChild(makeMenuIcon('profiles'));
+        const span = document.createElement('span');
+        span.textContent = sanitizeText(profile.name);
+        btn.appendChild(span);
+
+        btn.addEventListener('click', async () => {
+            popover.hidePopover();
+            const result = await applyProfile(profileId, extensionMap);
+            if (result.ok) renderExtensionList();
+        });
+
+        popover.appendChild(btn);
+    }
+}
+
+function setupProfileSwitcher() {
+    const btn     = el.profileSwitcherBtn;
+    const popover = el.profileSwitcherPopover;
+    if (!btn || !popover) return;
+
+    btn.addEventListener('click', async event => {
+        event.stopPropagation();
+        if (popover.matches(':popover-open')) {
+            popover.hidePopover();
+            return;
+        }
+        await populateProfileSwitcherPopover();
+        await openMenuPopover(popover, btn, 'below');
+    });
+
+    bindPopoverToggle(popover, btn);
+}
+
+// ─── Bulk actions ────────────────────────────────────────────────────────────
 
 export function updateBulkActionsUI() {
-    const count = selectedExtensionIds.size;
     if (!el.bulkActionsContainer) return;
+    const count = selectedExtensionIds.size;
     if (count > 0) {
         if (el.selectedCountSpan) el.selectedCountSpan.textContent = `${count} selected`;
         el.bulkActionsContainer.style.display = 'flex';
@@ -613,7 +822,9 @@ export function updateBulkActionsUI() {
             .forEach(b => b && (b.disabled = false));
     } else {
         el.bulkActionsContainer.style.display = 'none';
-        toggleBulkAssignMenu(false);
+        if (el.bulkAssignDropdownMenu?.matches(':popover-open')) {
+            el.bulkAssignDropdownMenu.hidePopover();
+        }
     }
 }
 
@@ -661,7 +872,6 @@ export function clearSelection() {
     });
     updateBulkActionsUI();
     updateSelectAllCheckboxState();
-    toggleBulkAssignMenu(false);
 }
 
 export async function performBulkAction(action) {
@@ -701,19 +911,9 @@ export async function performBulkAction(action) {
     await refreshExtensionDataAndRender();
 }
 
-export function toggleBulkAssignMenu(show) {
-    const menu = el.bulkAssignDropdownMenu;
-    const btn  = el.bulkAssignActionButton;
-    if (!menu || !btn) return;
-    menu.classList.toggle('visible', show);
-    btn.setAttribute('aria-expanded', String(show));
-}
+// ─── Bulk assign popover ─────────────────────────────────────────────────────
 
-// ═════════════════════════════════════════════════════════════════════════════
-// BULK ASSIGN DROPDOWN (profile list only — no search, no meta)
-// ═════════════════════════════════════════════════════════════════════════════
-
-export async function populateBulkAssignMenu() {
+async function populateBulkAssignMenu() {
     const menu = el.bulkAssignDropdownMenu;
     if (!menu) return;
     menu.replaceChildren();
@@ -725,7 +925,6 @@ export async function populateBulkAssignMenu() {
     list.className = 'submenu';
     menu.appendChild(list);
 
-    // No profiles → placeholder + create button
     if (orderedIds.length === 0) {
         const placeholder = document.createElement('div');
         placeholder.className = 'context-menu-placeholder';
@@ -736,24 +935,21 @@ export async function populateBulkAssignMenu() {
         const createBtn = document.createElement('button');
         createBtn.className = 'menu-item';
         createBtn.type = 'button';
-        createBtn.appendChild(makeImg(ICON.add));
+        createBtn.appendChild(makeMenuIcon('plus'));
         const sp = document.createElement('span');
         sp.textContent = 'Create Profile…';
         createBtn.appendChild(sp);
         createBtn.addEventListener('click', () => {
-            toggleBulkAssignMenu(false);
+            menu.hidePopover();
             window.open('../profiles-page/profiles-page.html', '_blank');
         });
         list.appendChild(createBtn);
         return;
     }
 
-    // Profile list
     for (const profileId of orderedIds) {
         const profile = profiles[profileId];
         if (!profile) continue;
-
-        const displayName = sanitizeText(profile.name);
 
         const btn = document.createElement('button');
         btn.className = 'menu-item';
@@ -761,28 +957,26 @@ export async function populateBulkAssignMenu() {
         btn.dataset.action = 'assign-profile';
         btn.dataset.value = profileId;
         btn.setAttribute('role', 'menuitem');
-        btn.appendChild(makeImg(ICON.profiles));
+        btn.appendChild(makeMenuIcon('profiles'));
         const sp = document.createElement('span');
-        sp.textContent = displayName;
+        sp.textContent = sanitizeText(profile.name);
         btn.appendChild(sp);
         list.appendChild(btn);
     }
 
-    // "Remove from all Profiles"
     const removeBtn = document.createElement('button');
     removeBtn.className = 'menu-item danger';
     removeBtn.type = 'button';
     removeBtn.dataset.action = 'remove-profile';
     removeBtn.setAttribute('role', 'menuitem');
-    removeBtn.appendChild(makeImg(ICON.delete));
+    removeBtn.appendChild(makeMenuIcon('trash'));
     const removeSpan = document.createElement('span');
     removeSpan.textContent = 'Remove from all Profiles';
     removeBtn.appendChild(removeSpan);
     list.appendChild(removeBtn);
 
-    // Simple arrow-key navigation between menu items.
     list.addEventListener('keydown', e => {
-        if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
         const items = [...list.querySelectorAll('.menu-item')];
         const idx = items.indexOf(document.activeElement);
         if (idx < 0) return;
@@ -792,7 +986,7 @@ export async function populateBulkAssignMenu() {
     });
 }
 
-export async function handleBulkAssignMenuClick(event) {
+async function handleBulkAssignMenuClick(event) {
     const target = event.target.closest('button[data-action]');
     if (!target) return;
     const { action, value } = target.dataset;
@@ -801,66 +995,54 @@ export async function handleBulkAssignMenuClick(event) {
     switch (action) {
         case 'assign-profile':
             if (ids.size > 0) await assignExtensionsToProfile(ids, value);
-            toggleBulkAssignMenu(false);
+            el.bulkAssignDropdownMenu?.hidePopover();
             break;
         case 'remove-profile':
             if (ids.size > 0) await removeExtensionsFromAllProfiles(ids);
-            toggleBulkAssignMenu(false);
+            el.bulkAssignDropdownMenu?.hidePopover();
             break;
     }
 }
 
-export function setupBulkAssignDropdown() {
+function setupBulkAssignPopover() {
     const menu = el.bulkAssignDropdownMenu;
     const btn  = el.bulkAssignActionButton;
     if (!menu || !btn) return;
 
-    btn.addEventListener('click', event => {
+    btn.addEventListener('click', async event => {
         event.stopPropagation();
-        if (menu.classList.contains('visible')) {
-            toggleBulkAssignMenu(false);
+        if (menu.matches(':popover-open')) {
+            menu.hidePopover();
             return;
         }
-        const btnRect  = btn.getBoundingClientRect();
-        const bodyRect = document.body.getBoundingClientRect();
-        const spaceAbove = btnRect.top;
-        const spaceBelow = bodyRect.height - btnRect.bottom;
-        menu.classList.toggle('position-below', spaceAbove < 220 && spaceBelow > spaceAbove);
-        toggleBulkAssignMenu(true);
-        menu.querySelector('.menu-item')?.focus({ preventScroll: true });
+        await populateBulkAssignMenu();
+        await openMenuPopover(menu, btn, 'auto');
     });
 
     menu.addEventListener('click', handleBulkAssignMenuClick);
-
-    document.addEventListener('click', event => {
-        if (!menu.classList.contains('visible')) return;
-        if (menu.contains(event.target) || btn.contains(event.target)) return;
-        toggleBulkAssignMenu(false);
-    });
+    bindPopoverToggle(menu, btn);
 }
 
-// ═════════════════════════════════════════════════════════════════════════════
-// FILTERS & SEARCH
-// ═════════════════════════════════════════════════════════════════════════════
+// ─── Filters & search ────────────────────────────────────────────────────────
 
 function updateClearSearchVisibility() {
     if (!el.clearSearchButton) return;
     el.clearSearchButton.classList.toggle('visible', Boolean(el.searchInput?.value.trim()));
 }
 
-export async function clearAllFilters() {
+export function clearAllFilters() {
     if (el.searchInput)  el.searchInput.value = '';
     if (el.statusFilter) el.statusFilter.value = 'all';
     clearTimeout(searchDebounceTimer);
     updateClearSearchVisibility();
     clearSelection();
-    await renderExtensionList();
+    renderExtensionList();
 }
 
 export function setupFiltersAndSearch() {
-    const handleFilterChange = async () => {
+    const handleFilterChange = () => {
         clearSelection();
-        await renderExtensionList();
+        renderExtensionList();
     };
 
     el.statusFilter?.addEventListener('change', handleFilterChange);
@@ -883,9 +1065,7 @@ export function setupFiltersAndSearch() {
     updateClearSearchVisibility();
 }
 
-// ═════════════════════════════════════════════════════════════════════════════
-// EVENT LISTENER WIRING
-// ═════════════════════════════════════════════════════════════════════════════
+// ─── Event wiring ────────────────────────────────────────────────────────────
 
 export function setupBulkActionListeners() {
     el.selectAllCheckbox?.addEventListener('change', handleSelectAllChange);
@@ -893,13 +1073,11 @@ export function setupBulkActionListeners() {
     el.bulkDisableButton?.addEventListener('click', () => performBulkAction('disable'));
 }
 
-// ═════════════════════════════════════════════════════════════════════════════
-// KEYBOARD SHORTCUTS
-// ═════════════════════════════════════════════════════════════════════════════
+// ─── Keyboard shortcuts ──────────────────────────────────────────────────────
 
 export function handleGlobalKeydown(event) {
-    // Native <dialog> handles its own Escape / focus trap.
     if (document.querySelector('dialog[open]')) return;
+    if (document.querySelector('[popover]:popover-open')) return;
 
     const active = document.activeElement;
     const isInput = active && (
@@ -919,21 +1097,19 @@ export function handleGlobalKeydown(event) {
         return;
     }
 
-    if (!isInput) {
-        const pressed = [];
-        if (event.ctrlKey)  pressed.push('Ctrl');
-        if (event.altKey)   pressed.push('Alt');
-        if (event.shiftKey) pressed.push('Shift');
-        pressed.push(event.key.toUpperCase());
-        const normalized = normalizeShortcut(pressed.join('+'));
-        if (normalized && currentShortcuts.has(normalized)) {
-            event.preventDefault();
-            applyProfile(currentShortcuts.get(normalized), extensionMap).then(() => window.close());
-            return;
-        }
-    }
-
     if (isInput) return;
+
+    const pressed = [];
+    if (event.ctrlKey)  pressed.push('Ctrl');
+    if (event.altKey)   pressed.push('Alt');
+    if (event.shiftKey) pressed.push('Shift');
+    pressed.push(event.key.toUpperCase());
+    const normalized = normalizeShortcut(pressed.join('+'));
+    if (normalized && currentShortcuts.has(normalized)) {
+        event.preventDefault();
+        applyProfile(currentShortcuts.get(normalized), extensionMap).then(() => window.close());
+        return;
+    }
 
     if (event.key === '/') {
         event.preventDefault();
@@ -946,35 +1122,28 @@ export function handleGlobalKeydown(event) {
         switch (event.key.toUpperCase()) {
             case 'P': event.preventDefault(); window.open('../profiles-page/profiles-page.html', '_blank'); break;
             case 'A': event.preventDefault(); if (el.selectAllCheckbox && !el.selectAllCheckbox.disabled) el.selectAllCheckbox.click(); break;
-            case 'F': event.preventDefault(); clearAllFilters().then(() => el.searchInput?.focus()); break;
+            case 'F': event.preventDefault(); clearAllFilters(); el.searchInput?.focus(); break;
             case 'H': event.preventDefault(); openHelpModal(); break;
             case 'R': event.preventDefault(); refreshExtensionDataAndRender(); break;
         }
     }
 }
 
-// ═════════════════════════════════════════════════════════════════════════════
-// INITIALIZATION
-// ═════════════════════════════════════════════════════════════════════════════
+// ─── Init ────────────────────────────────────────────────────────────────────
 
 export async function initializePopup() {
     try {
+        await loadPinAndReorder();
+
         initDialogs();
         setupFiltersAndSearch();
         setupBulkActionListeners();
-        setupBulkAssignDropdown();
+        setupBulkAssignPopover();
         setupExtensionContextMenu();
+        setupProfileSwitcher();
 
         el.extensionList?.addEventListener('click', handleExtensionListClick);
         document.addEventListener('keydown', handleGlobalKeydown);
-
-        // Populate the (hidden) assign menu lazily on first open of the dropdown.
-        let bulkMenuPopulated = false;
-        el.bulkAssignActionButton?.addEventListener('click', async () => {
-            if (bulkMenuPopulated) return;
-            bulkMenuPopulated = true;
-            await populateBulkAssignMenu();
-        });
 
         await refreshExtensionDataAndRender();
         el.searchInput?.focus({ preventScroll: true });
@@ -986,9 +1155,9 @@ export async function initializePopup() {
             try {
                 const manifest = chrome.runtime.getManifest();
                 const year = new Date().getFullYear();
-                footerEl.textContent = `Version ${manifest?.version ?? '?'} | © ${year} modcore.`;
+                footerEl.textContent = `Version ${manifest?.version ?? '?'} | © ${year} modcore`;
             } catch {
-                footerEl.textContent = `© ${new Date().getFullYear()} modcore.`;
+                footerEl.textContent = `© ${new Date().getFullYear()} modcore`;
             }
         }
     } catch (e) {

@@ -1,6 +1,6 @@
 /* popup.css */
 
-/* Base & General Styles */
+/* Base & general */
 *, *::before, *::after {
   box-sizing: border-box;
   margin: 0;
@@ -29,7 +29,6 @@ body {
   border-radius: 2px;
 }
 
-/* Visually-hidden but screen-reader accessible */
 .sr-only {
   position: absolute;
   width: 1px; height: 1px;
@@ -50,7 +49,7 @@ body {
 ::selection { background: var(--color-highlight-bg); color: var(--color-highlight-text); }
 ::-moz-selection { background: var(--color-highlight-bg); color: var(--color-highlight-text); }
 
-/* SVG Icon Coloring */
+/* SVG icon colour handling for <img>-based icons (header, buttons) */
 .button-small img, .header-icon-btn img, .header-icon-link img {
   filter: var(--filter-icon);
   transition: filter var(--transition-fast), opacity var(--transition-fast);
@@ -62,7 +61,7 @@ body {
   opacity: 0.5;
 }
 
-/* ─── Popup & Header ──────────────────────────────────────────────────────── */
+/* ─── Popup & header ──────────────────────────────────────────────────────── */
 .popup-container {
   padding: var(--space-2) var(--space-3);
   position: relative;
@@ -86,10 +85,16 @@ body {
   border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
 }
+.popup-header .title-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1 1 auto;
+}
 .popup-header h1 {
   font-size: 1.05em; font-weight: 600; color: var(--color-text-primary);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  margin-right: var(--space-2);
 }
 .header-icons { display: flex; align-items: center; gap: var(--space-1); flex-shrink: 0; }
 .header-icon-btn, .header-icon-link {
@@ -104,7 +109,38 @@ body {
 }
 .header-icon-btn img, .header-icon-link img { height: 16px; width: 16px; vertical-align: middle; }
 
-/* ─── Inputs, Selects, Filters ────────────────────────────────────────────── */
+/* Profile switcher chevron */
+.profile-switcher-btn {
+  background: none;
+  border: none;
+  padding: 2px;
+  margin: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+  outline: none;
+  flex-shrink: 0;
+}
+.profile-switcher-btn:hover {
+  background-color: var(--color-surface-hover);
+  color: var(--color-text-primary);
+}
+.profile-switcher-btn:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+.profile-switcher-btn img {
+  width: 12px;
+  height: 12px;
+  filter: var(--filter-icon);
+  pointer-events: none;
+}
+
+/* ─── Inputs, selects, filters ────────────────────────────────────────────── */
 input[type="text"], select {
   font-family: var(--font-sans); width: 100%;
   padding: 5px 10px;
@@ -137,7 +173,6 @@ select:disabled, input[type="text"]:disabled {
   flex-shrink: 0;
 }
 
-/* Search input + clear "×" button */
 .search-input-wrapper {
   position: relative;
   display: flex;
@@ -165,7 +200,7 @@ select:disabled, input[type="text"]:disabled {
   justify-content: center;
   border-radius: var(--radius-full);
   color: var(--color-text-secondary);
-  transition: background-color var(--transition-fast), color var(--transition-fast);
+  transition: background-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast);
   outline: none;
 }
 .clear-search-btn.visible { display: inline-flex; }
@@ -208,14 +243,8 @@ select:disabled, input[type="text"]:disabled {
   outline: none;
   background-color: var(--color-secondary); color: var(--color-secondary-text);
 }
-.button-small:hover:not(:disabled) {
-  background-color: var(--color-secondary-hover);
-}
-/* Subtle feedback: no bouncy scale transform, just a quick opacity dip */
-.button-small:active:not(:disabled) {
-  opacity: 0.7;
-  transition-duration: 60ms;
-}
+.button-small:hover:not(:disabled) { background-color: var(--color-secondary-hover); }
+.button-small:active:not(:disabled) { opacity: 0.7; transition-duration: 60ms; }
 .button-small.button-primary {
   background-color: var(--color-primary); color: var(--color-primary-on);
   border-color: var(--color-primary);
@@ -226,15 +255,11 @@ select:disabled, input[type="text"]:disabled {
 .button-small.button-danger {
   background-color: transparent; color: var(--color-secondary-text); border-color: var(--color-secondary-border);
 }
-.button-small.button-danger:hover:not(:disabled) {
-  background-color: var(--color-secondary-hover);
-}
+.button-small.button-danger:hover:not(:disabled) { background-color: var(--color-secondary-hover); }
 .button-small.button-success {
   background-color: transparent; color: var(--color-secondary-text); border-color: var(--color-secondary-border);
 }
-.button-small.button-success:hover:not(:disabled) {
-  background-color: var(--color-secondary-hover);
-}
+.button-small.button-success:hover:not(:disabled) { background-color: var(--color-secondary-hover); }
 .button-small:disabled {
   background-color: transparent; color: var(--color-disabled-text);
   border-color: var(--color-disabled-border); cursor: not-allowed;
@@ -244,7 +269,7 @@ select:disabled, input[type="text"]:disabled {
 .button-small.icon-only { padding: 4px; line-height: 1; }
 .button-small.icon-only img { margin: 0; }
 
-/* ─── Bulk Actions ────────────────────────────────────────────────────────── */
+/* ─── Bulk actions ────────────────────────────────────────────────────────── */
 .bulk-actions-container {
   display: flex; align-items: center; gap: var(--space-2);
   padding: var(--space-2) var(--space-3); margin-bottom: var(--space-2);
@@ -257,34 +282,35 @@ select:disabled, input[type="text"]:disabled {
   margin-right: var(--space-1); flex-shrink: 0;
 }
 
-.bulk-actions-dropdown { position: relative; display: inline-block; }
-#bulk-assign-action-btn { min-width: 0px; }
-.bulk-actions-dropdown-menu {
-  position: absolute;
-  bottom: 100%;
-  left: 0;
-  background-color: var(--color-surface);
-  min-width: 200px;
-  width: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  z-index: 200;
-  margin-bottom: var(--space-1);
+/* ─── Shared menu popover (profile switcher + bulk assign) ───────────────── */
+.menu-popover {
+  position: fixed;
+  top: 0; left: 0; right: auto; bottom: auto; /* override UA's inset:0 + margin:auto */
+  margin: 0;
   padding: var(--space-1);
-  opacity: 0;
-  transform: translateY(6px);
-  transition: opacity var(--transition-fast), transform var(--transition-fast);
-  visibility: hidden;
-  overflow: hidden;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  min-width: 180px;
+  max-width: 280px;
+  max-height: 320px;
+  overflow-y: auto;
+  z-index: 1000;
+  animation: popover-in 120ms var(--ease-standard);
 }
-.bulk-actions-dropdown-menu.position-below {
-  bottom: auto; top: 100%; margin-bottom: 0; margin-top: var(--space-1);
+.menu-popover[popover]::backdrop {
+  background: transparent;
+  backdrop-filter: none;
 }
-.bulk-actions-dropdown-menu.visible {
-  opacity: 1; transform: translateY(0); visibility: visible;
+@keyframes popover-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu-popover { animation: none; }
 }
 
-/* Profile list container inside the bulk-assign dropdown */
 .submenu { max-height: 260px; overflow-y: auto; padding-right: 2px; }
 
 .context-menu-placeholder {
@@ -301,7 +327,7 @@ select:disabled, input[type="text"]:disabled {
   margin-top: var(--space-1);
 }
 
-/* ─── Menu Items (shared by bulk-assign + context menu) ─────────────────── */
+/* ─── Menu items ──────────────────────────────────────────────────────────── */
 .menu-item {
   font-family: var(--font-sans);
   display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2);
@@ -316,23 +342,24 @@ select:disabled, input[type="text"]:disabled {
   box-shadow: 0 0 0 2px var(--color-focus-ring);
   background-color: color-mix(in srgb, var(--color-primary) 6%, var(--color-surface));
 }
-.menu-item img { width: 14px; height: 14px; filter: var(--filter-icon); flex-shrink: 0; }
-.menu-item:hover img { filter: var(--filter-icon-primary); }
 .menu-item > span { flex-grow: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu-item > .icon { flex-grow: 0; flex-shrink: 0; }
+
+/* Icon-class approach: matches text colour, so light/dark both work and
+   any source-coloured SVG is tinted correctly without a filter pipeline. */
+.menu-item .icon {
+  --icon-size: 14px;
+  background-color: currentColor;
+  transition: background-color var(--transition-fast);
+}
 
 .menu-item.danger { color: var(--color-danger); }
 .menu-item.danger:hover { color: white; background-color: var(--color-danger); }
-.menu-item.danger:hover img { filter: invert(100%); }
 
-/* ─── Extension "more actions" menu (native <dialog>) ────────────────────── */
+/* ─── Extension "more" menu (native <dialog>) ─────────────────────────────── */
 dialog.context-menu {
-  /* Explicit positioning override so we can place it near the anchor.
-     Dialogs render in the top layer → no ancestor overflow clipping. */
   position: fixed;
-  top: 0;
-  left: 0;
-  right: auto;
-  bottom: auto;
+  top: 0; left: 0; right: auto; bottom: auto;
   margin: 0;
   padding: var(--space-1);
   background-color: var(--color-surface);
@@ -355,7 +382,6 @@ dialog.context-menu[open] {
   from { opacity: 0; }
   to   { opacity: 1; }
 }
-/* Invisible backdrop so the dialog still traps outside clicks */
 dialog.context-menu::backdrop {
   background: transparent;
   backdrop-filter: none;
@@ -364,7 +390,7 @@ dialog.context-menu::backdrop {
   dialog.context-menu[open] { animation: none; }
 }
 
-/* ─── Extension List ──────────────────────────────────────────────────────── */
+/* ─── Extension list ──────────────────────────────────────────────────────── */
 .extension-list-header {
   display: flex; align-items: center; gap: var(--space-2);
   padding: var(--space-1) var(--space-2); margin-bottom: var(--space-1);
@@ -396,9 +422,7 @@ dialog.context-menu::backdrop {
   border: 1px solid var(--color-border); background-color: var(--color-surface);
   margin-bottom: 3px; position: relative;
 }
-.extension-item:hover {
-  border-color: var(--color-border-strong);
-}
+.extension-item:hover { border-color: var(--color-border-strong); }
 .extension-item .extension-actions button, .extension-item input[type="checkbox"] { cursor: pointer; }
 .extension-item.selected {
   background-color: var(--color-surface-selected); border-color: var(--color-primary);
@@ -418,7 +442,7 @@ dialog.context-menu::backdrop {
   display: block; font-size: 0.85em; line-height: 1.2;
 }
 
-/* Action button group: consistent sizing across toggle / details / more */
+/* Toggle / details / more */
 .extension-actions {
   display: flex; gap: 4px; align-items: center;
   flex-shrink: 0; flex-wrap: nowrap;
@@ -436,8 +460,6 @@ dialog.context-menu::backdrop {
   padding: 0;
 }
 .extension-actions .button-small.icon-only img { height: 12px; width: 12px; }
-
-/* Toggle button: icon + dynamic label, compact but readable */
 .extension-actions .toggle-button {
   min-width: 62px;
   padding: 4px 8px;
@@ -451,12 +473,25 @@ dialog.context-menu::backdrop {
   line-height: 1;
 }
 
-/* ─── Empty / Loading ─────────────────────────────────────────────────────── */
+/* Row flash on toggle / pin / move — inset shadow keeps layout stable. */
+.extension-item.flash {
+  animation: row-flash 780ms var(--ease-standard);
+}
+@keyframes row-flash {
+  from { box-shadow: inset 0 0 0 2px var(--color-primary-container); }
+  to   { box-shadow: inset 0 0 0 2px transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .extension-item.flash { animation: none; }
+}
+
+/* ─── Empty / loading ─────────────────────────────────────────────────────── */
 .no-extensions-message {
   font-size: 0.9em; color: var(--color-text-secondary); text-align: center;
   margin: var(--space-4) 0; padding: var(--space-3);
   background-color: var(--color-surface); border: 1px dashed var(--color-border);
   border-radius: var(--radius-lg);
+  animation: fade-in 200ms var(--ease-standard);
 }
 .no-extensions-message p { margin-bottom: var(--space-1); }
 .no-extensions-message button { margin-top: var(--space-2); }
@@ -466,14 +501,17 @@ dialog.context-menu::backdrop {
   color: var(--color-text-secondary); font-size: 0.9em;
   flex-shrink: 0;
 }
-.spinner {
-  width: 18px;
-  height: 18px;
+.spinner { width: 18px; height: 18px; }
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .no-extensions-message { animation: none; }
 }
 
-/* ============================================================================
-   Native <dialog> modals (help)
-   ============================================================================ */
+/* ─── Help modal ──────────────────────────────────────────────────────────── */
 dialog.modal {
   margin: auto;
   position: relative;
@@ -494,15 +532,9 @@ dialog.modal {
     overlay var(--transition-normal) allow-discrete,
     display var(--transition-normal) allow-discrete;
 }
-dialog.modal[open] {
-  opacity: 1;
-  transform: scale(1);
-}
+dialog.modal[open] { opacity: 1; transform: scale(1); }
 @starting-style {
-  dialog.modal[open] {
-    opacity: 0;
-    transform: scale(0.97);
-  }
+  dialog.modal[open] { opacity: 0; transform: scale(0.97); }
 }
 dialog.modal::backdrop {
   background-color: var(--color-backdrop);
@@ -556,8 +588,12 @@ dialog.modal h2 {
   font-size: 0.8em; color: var(--color-text-secondary);
   margin-top: var(--space-1); margin-bottom: var(--space-2);
 }
+.modal-hint a {
+  color: var(--color-text-link);
+  text-decoration: none;
+}
+.modal-hint a:hover { text-decoration: underline; }
 
-/* Help Modal link list */
 .help-links-list {
   list-style: none;
   padding: 0;
@@ -593,9 +629,7 @@ dialog.modal h2 {
   filter: var(--filter-icon);
   transition: filter var(--transition-fast);
 }
-.help-links-list a:hover img {
-  filter: var(--filter-icon-primary);
-}
+.help-links-list a:hover img { filter: var(--filter-icon-primary); }
 .text-center { text-align: center; }
 
 @media (prefers-reduced-motion: reduce) {
