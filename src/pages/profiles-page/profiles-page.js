@@ -5,242 +5,207 @@
 'use strict';
 
 import {
-    loadProfileStore, saveProfileStore, getOrderedProfileIds, generateProfileId,
-    applyProfile, normalizeShortcut, getExistingShortcuts, validateShortcut,
+    loadProfileStore, getOrderedProfileIds, getProfileById,
+    createProfile, updateProfile, deleteProfiles, duplicateProfile, isProfileNameTaken,
+    applyProfile,
+    normalizeShortcut, getExistingShortcuts, validateShortcut,
     registerKeyboardShortcuts, cleanupOrphanedProfileEntries
 } from '../../shared/profiles.js';
 
-// ─── Constants ───────────────────────────────────────────────────────────────
-const DEFAULT_ICON_PLACEHOLDER = '../../shared/assets/icons/svg/updatelogo.svg';
+// ─── Constants & small helpers ───────────────────────────────────────────────
 
-const ICON = {
-    configure: '../../shared/assets/icons/svg/settings.svg',
-    duplicate: '../../shared/assets/icons/svg/copy.svg',
-    delete:    '../../shared/assets/icons/svg/trash.svg',
-    shortcut:  '../../shared/assets/icons/svg/keyboard.svg',
-};
-
+const ICON_BASE = '../../shared/assets/icons/svg/';
+const DEFAULT_ICON_PLACEHOLDER = `${ICON_BASE}updatelogo.svg`;
+const MAX_NAME_LENGTH = 50;
 const SELF_EXT_ID = chrome.runtime.id;
 
-// ─── DOM References ─────────────────────────────────────────────────────────
-let el = {};
+const Status = { success() {}, error() {}, info() {}, ...(window.Status ?? {}) };
+const $ = id => document.getElementById(id);
+const sanitizeText = s => (s == null ? '' : String(s));
+const show = (node, visible) => { if (node) node.hidden = !visible; };
 
-// ─── Session State ───────────────────────────────────────────────────────────
-let selectedProfileIds   = new Set();
-let currentConfiguringId = null;
-let allFetchedExtensions = [];
-let extensionMap         = new Map();
-let profileConfigAllExts = [];
-let profileConfigState   = new Map();
-let dialogResolve        = null;
-let dialogType           = null;
-let isRecordingShortcut  = false;
-let lastFocusedElement   = null;
-let isConfigDirty        = false;
-let currentProfileFilter = '';
-let focusedProfileIndex  = -1;
-let profileFuse          = null;
-let profileFuseDirty     = true;
-let extensionFuse        = null;
-
-// ═════════════════════════════════════════════════════════════════════════════
-// UTILITIES
-// ═════════════════════════════════════════════════════════════════════════════
-
-function sanitizeText(str) {
-    return str == null ? '' : String(str);
+function h(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
 }
 
-function makeImg(src, alt = '') {
-    const img = document.createElement('img');
-    img.src = src;
-    img.alt = alt;
+function icon(name) {
+    const img = h('img');
+    img.src = `${ICON_BASE}${name}.svg`;
+    img.alt = '';
     img.setAttribute('aria-hidden', 'true');
     return img;
 }
 
-function announceToScreenReader(message) {
-    const region = el.ariaLiveRegion;
-    if (!region) return;
-    region.textContent = '';
-    requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-            region.textContent = message;
-        });
-    });
-}
-
-function saveFocus() {
-    lastFocusedElement = document.activeElement;
-}
-
-function restoreFocus() {
-    if (lastFocusedElement && lastFocusedElement.isConnected) {
-        lastFocusedElement.focus({ preventScroll: true });
-    }
-}
-
 function debounce(fn, ms) {
     let timer;
-    return (...args) => {
-        clearTimeout(timer);
-        timer = setTimeout(() => fn.apply(null, args), ms);
-    };
+    return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), ms); };
 }
 
-function invalidateProfileFuse() {
-    profileFuseDirty = true;
+const chromeCall = (fn, ...args) => new Promise((resolve, reject) =>
+    fn(...args, r => chrome.runtime.lastError ? reject(new Error(chrome.runtime.lastError.message)) : resolve(r)));
+
+// ─── DOM cache ───────────────────────────────────────────────────────────────
+
+const el = {
+    loading:         $('loading-indicator'),
+    mainView:        $('main-view'),
+    live:            $('aria-live-region'),
+    newName:         $('new-profile-name'),
+    addBtn:          $('add-profile-btn'),
+    fromStateBtn:    $('create-from-state-btn'),
+    statTotal:       $('stat-total'),
+    statShortcuts:   $('stat-with-shortcut'),
+    toolbar:         $('profile-list-toolbar'),
+    list:            $('profile-management-list'),
+    noProfiles:      $('no-profiles-msg'),
+    noSearch:        $('no-search-results-msg'),
+    search:          $('profile-search-input'),
+    clearSearch:     $('clear-search-btn'),
+    clearSearchAlt:  $('clear-search-btn-alt'),
+    selectAll:       $('select-all-profiles-checkbox'),
+    bulkDelete:      $('modal-bulk-delete-profiles-btn'),
+    // config view
+    config:          $('profile-config-section'),
+    cfgTitle:        $('profile-config-title'),
+    cfgName:         $('profile-config-name-input'),
+    cfgShortcut:     $('profile-config-shortcut-input'),
+    cfgShortcutMsg:  $('profile-config-shortcut-message'),
+    cfgSearch:       $('profile-config-search'),
+    cfgExtList:      $('profile-config-extension-list'),
+    cfgNoResults:    document.querySelector('.config-no-results'),
+    cfgSummary:      $('config-summary-content'),
+    cfgEmptyWarn:    $('config-empty-warning'),
+    cfgDirty:        $('config-dirty-indicator'),
+    saveBtn:         $('save-profile-config-btn'),
+    backBtn:         $('back-to-profiles-btn'),
+    recordBtn:       $('shortcut-record-btn'),
+    clearShortcut:   $('shortcut-clear-btn'),
+    selectAllExts:   $('config-select-all-btn'),
+    selectNoneExts:  $('config-select-none-btn'),
+};
+
+// ─── State ───────────────────────────────────────────────────────────────────
+
+const selectedIds   = new Set();
+const extensionMap  = new Map();
+const cfgChecked    = new Map();   // pending checkbox changes while configuring
+let allExtensions   = [];
+let cfgExtensions   = [];
+let extensionFuse   = null;
+let configuringId   = null;
+let isDirty         = false;
+let filterText      = '';
+let recording       = false;
+let focusedIndex    = -1;
+
+// ─── Accessibility helpers ───────────────────────────────────────────────────
+
+function announce(message) {
+    el.live.textContent = '';
+    requestAnimationFrame(() => requestAnimationFrame(() => { el.live.textContent = message; }));
+}
+
+let busyCount = 0;
+function setBusy(busy) {
+    busyCount = Math.max(0, busyCount + (busy ? 1 : -1));
+    const active = busyCount > 0;
+    show(el.loading, active);
+    el.list.setAttribute('aria-busy', String(active));
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// DIALOGS
+// DIALOGS (confirm / prompt)
 // ═════════════════════════════════════════════════════════════════════════════
+
+const dialogs = {
+    confirm: { modal: $('custom-confirm-modal'), msg: $('custom-confirm-message'), title: $('custom-confirm-title'), focus: $('custom-confirm-no') },
+    prompt:  { modal: $('custom-prompt-modal'),  msg: $('custom-prompt-message'),  title: $('custom-prompt-title'),  focus: $('custom-prompt-input') },
+};
+const promptInput = $('custom-prompt-input');
+let activeDialog = null;   // { type, resolve, returnFocus }
 
 function trapFocus(modal, event) {
     if (event.key !== 'Tab') return;
-    const focusables = modal.querySelectorAll(
-        'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
-    );
-    if (focusables.length === 0) return;
-    const first = focusables[0];
-    const last = focusables[focusables.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-    }
-}
-
-function initDialogs() {
-    const confirmModal = document.getElementById('custom-confirm-modal');
-    const promptModal  = document.getElementById('custom-prompt-modal');
-
-    document.getElementById('custom-confirm-yes')?.addEventListener('click', () => closeDialog(true));
-    document.getElementById('custom-confirm-no')?.addEventListener('click', () => closeDialog(false));
-    confirmModal?.addEventListener('click', e => { if (e.target === confirmModal) closeDialog(false); });
-    confirmModal?.addEventListener('keydown', e => trapFocus(confirmModal, e));
-
-    document.getElementById('custom-prompt-ok')?.addEventListener('click', () => {
-        closeDialog(document.getElementById('custom-prompt-input')?.value ?? '');
-    });
-    document.getElementById('custom-prompt-cancel')?.addEventListener('click', () => closeDialog(null));
-    promptModal?.addEventListener('click', e => { if (e.target === promptModal) closeDialog(null); });
-    promptModal?.addEventListener('keydown', e => trapFocus(promptModal, e));
-    document.getElementById('custom-prompt-input')?.addEventListener('keydown', e => {
-        if (e.key === 'Enter') { e.preventDefault(); closeDialog(e.target.value); }
-        if (e.key === 'Escape') { e.preventDefault(); closeDialog(null); }
-    });
-}
-
-function openDialog(type, message, title, defaultValue = '') {
-    dialogType = type;
-    saveFocus();
-    const modal = document.getElementById(type === 'confirm' ? 'custom-confirm-modal' : 'custom-prompt-modal');
-    const msgEl = document.getElementById(type === 'confirm' ? 'custom-confirm-message' : 'custom-prompt-message');
-    const titleEl = document.getElementById(type === 'confirm' ? 'custom-confirm-title' : 'custom-prompt-title');
-
-    if (titleEl) titleEl.textContent = title;
-    if (msgEl) msgEl.textContent = message;
-    if (type === 'prompt') {
-        const input = document.getElementById('custom-prompt-input');
-        if (input) input.value = defaultValue;
-    }
-
-    if (modal) {
-        modal.style.display = 'flex';
-        modal.setAttribute('aria-hidden', 'false');
-        requestAnimationFrame(() => {
-            modal.classList.add('visible');
-            if (type === 'confirm') document.getElementById('custom-confirm-no')?.focus();
-            else document.getElementById('custom-prompt-input')?.focus();
-        });
-    }
-    return new Promise(resolve => { dialogResolve = resolve; });
+    const items = modal.querySelectorAll('button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex="-1"])');
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 }
 
 function closeDialog(value) {
-    const modal = document.getElementById(dialogType === 'confirm' ? 'custom-confirm-modal' : 'custom-prompt-modal');
-    if (modal) {
-        modal.classList.remove('visible');
-        modal.setAttribute('aria-hidden', 'true');
-        setTimeout(() => { if (!modal.classList.contains('visible')) modal.style.display = 'none'; }, 200);
+    if (!activeDialog) return;
+    const { type, resolve, returnFocus } = activeDialog;
+    const { modal } = dialogs[type];
+    activeDialog = null;
+
+    modal.classList.remove('visible');
+    modal.setAttribute('aria-hidden', 'true');
+    setTimeout(() => { if (!modal.classList.contains('visible')) modal.hidden = true; }, 200);
+    resolve(value);
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+}
+
+function openDialog(type, message, title, defaultValue = '') {
+    closeDialog(type === 'confirm' ? false : null); // never stack dialogs
+    const d = dialogs[type];
+    d.title.textContent = title;
+    d.msg.textContent = message;
+    if (type === 'prompt') promptInput.value = defaultValue;
+
+    d.modal.hidden = false;
+    d.modal.setAttribute('aria-hidden', 'false');
+    requestAnimationFrame(() => { d.modal.classList.add('visible'); d.focus.focus(); if (type === 'prompt') promptInput.select(); });
+
+    return new Promise(resolve => { activeDialog = { type, resolve, returnFocus: document.activeElement }; });
+}
+
+const showConfirm = (message, title = 'Confirm') => openDialog('confirm', message, title);
+const showPrompt = (message, defaultValue = '', title = 'Input Required') => openDialog('prompt', message, title, defaultValue);
+
+function initDialogs() {
+    $('custom-confirm-yes').addEventListener('click', () => closeDialog(true));
+    $('custom-confirm-no').addEventListener('click', () => closeDialog(false));
+    $('custom-prompt-ok').addEventListener('click', () => closeDialog(promptInput.value));
+    $('custom-prompt-cancel').addEventListener('click', () => closeDialog(null));
+
+    for (const [type, { modal }] of Object.entries(dialogs)) {
+        const cancelValue = type === 'confirm' ? false : null;
+        modal.addEventListener('click', e => { if (e.target === modal) closeDialog(cancelValue); });
+        modal.addEventListener('keydown', e => {
+            trapFocus(modal, e);
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeDialog(cancelValue); }
+        });
     }
-    if (dialogResolve) { dialogResolve(value); dialogResolve = null; }
-    dialogType = null;
-    restoreFocus();
-}
-
-function showCustomConfirm(message, title = 'Confirm') {
-    return openDialog('confirm', message, title);
-}
-
-function showCustomPrompt(message, defaultValue = '', title = 'Input Required') {
-    return openDialog('prompt', message, title, defaultValue);
-}
-
-// ═════════════════════════════════════════════════════════════════════════════
-// LOADING / BUSY
-// ═════════════════════════════════════════════════════════════════════════════
-
-function showLoading() {
-    if (el.loadingIndicator) {
-        el.loadingIndicator.style.display = 'flex';
-        el.loadingIndicator.setAttribute('aria-hidden', 'false');
-    }
-}
-function hideLoading() {
-    if (el.loadingIndicator) {
-        el.loadingIndicator.style.display = 'none';
-        el.loadingIndicator.setAttribute('aria-hidden', 'true');
-    }
-}
-
-function setListBusy(busy) {
-    if (el.profileList) el.profileList.setAttribute('aria-busy', busy ? 'true' : 'false');
+    promptInput.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); closeDialog(promptInput.value); }
+    });
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
 // EXTENSION DATA
 // ═════════════════════════════════════════════════════════════════════════════
 
-function fetchAllExtensions() {
-    return new Promise((resolve, reject) => {
-        if (!chrome?.management?.getAll) {
-            reject(new Error('Extension management API unavailable'));
-            return;
-        }
-        chrome.management.getAll(exts => {
-            if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
-            else resolve(exts || []);
-        });
-    });
-}
-
 async function refreshExtensionData() {
-    const all = await fetchAllExtensions();
+    const all = (await chromeCall(chrome.management.getAll.bind(chrome.management))) || [];
 
-    // Never expose the current extension for management — modcore must not disable itself.
-    allFetchedExtensions = all.filter(ext => ext.id !== SELF_EXT_ID);
-
+    // modcore must never be able to disable itself.
+    allExtensions = all.filter(ext => ext.id !== SELF_EXT_ID);
     extensionMap.clear();
-    for (const ext of allFetchedExtensions) {
+    for (const ext of allExtensions) {
         ext._searchName = (ext.name ?? '').toLowerCase();
         ext._searchDesc = (ext.description ?? '').toLowerCase();
-        ext._searchId = (ext.id ?? '').toLowerCase();
+        ext._searchId   = (ext.id ?? '').toLowerCase();
         extensionMap.set(ext.id, ext);
     }
 
-    await cleanupOrphanedProfileEntries(new Set(allFetchedExtensions.map(e => e.id)));
-    invalidateProfileFuse();
+    await cleanupOrphanedProfileEntries(new Set(extensionMap.keys()));
 
-    const fuseableExts = allFetchedExtensions.filter(ext => ext.mayDisable);
-    extensionFuse = new Fuse(fuseableExts, {
-        keys: ['name', 'description', 'id'],
-        threshold: 0.3,
-        ignoreLocation: true,
-        includeMatches: true,
+    extensionFuse = new Fuse(allExtensions.filter(ext => ext.mayDisable), {
+        keys: ['name', 'description', 'id'], threshold: 0.3, ignoreLocation: true
     });
 }
 
@@ -248,856 +213,447 @@ async function refreshExtensionData() {
 // PROFILE LIST VIEW
 // ═════════════════════════════════════════════════════════════════════════════
 
-async function switchToProfileListView() {
-    if (isConfigDirty) {
-        const confirmed = await showCustomConfirm(
-            'You have unsaved changes. Discard them and go back?',
-            'Unsaved Changes'
-        );
-        if (!confirmed) return;
-    }
-
-    currentConfiguringId = null;
-    isConfigDirty = false;
-    updateConfigDirtyState();
-    el.profileConfigSection.style.display = 'none';
-    if (el.mainView) el.mainView.style.display = '';
-    stopRecordingShortcut();
-
-    await renderProfileList();
-    updateProfileStats();
-    el.newProfileNameInput?.focus();
+function updateStats(profiles) {
+    const list = Object.values(profiles);
+    el.statTotal.textContent = list.length;
+    el.statShortcuts.textContent = list.filter(p => p.shortcut).length;
 }
 
-function getFilteredProfiles(profiles, orderedIds) {
-    if (!currentProfileFilter) return orderedIds;
-    const filter = currentProfileFilter.toLowerCase().trim();
-    if (!filter) return orderedIds;
+function buildProfileRow(profile, index) {
+    const { id } = profile;
+    const name = sanitizeText(profile.name);
+    const selected = selectedIds.has(id);
 
-    if (profileFuse) {
-        const results = profileFuse.search(filter, { limit: 100 });
-        const resultIds = new Set(results.map(r => r.item.id));
-        return orderedIds.filter(id => resultIds.has(id));
+    const li = h('li', selected ? 'profile-list-item selected' : 'profile-list-item');
+    li.dataset.profileid = id;
+    li.dataset.index = index;
+    li.tabIndex = -1;
+    li.setAttribute('role', 'listitem');
+
+    const cb = h('input', 'profile-select-checkbox');
+    cb.type = 'checkbox';
+    cb.checked = selected;
+    cb.dataset.profileid = id;
+    cb.setAttribute('aria-label', `Select profile ${name}`);
+
+    const details = h('div', 'profile-item-details');
+    details.title = name;
+    details.append(h('span', 'profile-item-name', name));
+
+    const meta = h('div', 'profile-item-meta');
+    const managed = Object.keys(profile.extensionStates).filter(extId => extensionMap.has(extId)).length;
+    if (managed === 0) {
+        const warn = h('span', 'profile-empty-warning', 'Empty');
+        warn.title = 'No extensions in this profile';
+        meta.append(warn);
+    }
+    if (profile.shortcut) {
+        const sc = h('span', 'profile-item-shortcut');
+        sc.append(icon('keyboard'), ` ${sanitizeText(profile.shortcut)}`);
+        sc.setAttribute('aria-label', `Shortcut: ${profile.shortcut}`);
+        meta.append(sc);
+    }
+    details.append(meta);
+
+    const actions = h('div', 'profile-item-actions');
+    const buttons = [
+        { action: 'apply',     cls: 'button-success', text: 'Apply',       title: `Apply profile "${name}"` },
+        { action: 'configure', cls: 'icon-only',      icon: 'settings',    title: `Configure "${name}"` },
+        { action: 'duplicate', cls: 'icon-only',      icon: 'copy',        title: `Duplicate "${name}"` },
+        { action: 'delete',    cls: 'button-danger icon-only', icon: 'trash', title: `Delete "${name}"` },
+    ];
+    for (const b of buttons) {
+        const btn = h('button', `button-small ${b.cls}`, b.text);
+        btn.type = 'button';
+        btn.title = btn.ariaLabel = b.title;
+        btn.dataset.action = b.action;
+        btn.dataset.profileid = id;
+        if (b.icon) btn.prepend(icon(b.icon));
+        actions.append(btn);
     }
 
-    return orderedIds.filter(id => {
-        const p = profiles[id];
-        return p && p.name.toLowerCase().includes(filter);
-    });
-}
-
-function updateProfileStats() {
-    const totalEl = document.getElementById('stat-total');
-    const shortcutEl = document.getElementById('stat-with-shortcut');
-    if (!totalEl && !shortcutEl) return;
-
-    loadProfileStore().then(({ profiles }) => {
-        const ids = Object.keys(profiles);
-        const withShortcut = ids.filter(id => profiles[id]?.shortcut).length;
-        if (totalEl) totalEl.textContent = ids.length;
-        if (shortcutEl) shortcutEl.textContent = withShortcut;
-    });
+    li.append(cb, details, actions);
+    return li;
 }
 
 async function renderProfileList() {
-    const listEl = el.profileList;
-    if (!listEl) return;
+    const [{ profiles }, orderedIds] = await Promise.all([loadProfileStore(), getOrderedProfileIds()]);
+    const total = orderedIds.length;
 
-    listEl.replaceChildren();
+    updateStats(profiles);
+    for (const id of selectedIds) if (!profiles[id]) selectedIds.delete(id);
 
-    const { profiles } = await loadProfileStore();
-    let orderedIds = await getOrderedProfileIds();
-    const allOrderedIds = orderedIds;
-
-    if (profileFuseDirty) {
-        const profileArray = orderedIds.map(id => ({ id, ...profiles[id] })).filter(p => p.name);
-        profileFuse = new Fuse(profileArray, {
-            keys: ['name'],
-            threshold: 0.3,
-            ignoreLocation: true,
-        });
-        profileFuseDirty = false;
+    let ids = orderedIds;
+    if (filterText && total) {
+        const fuse = new Fuse(orderedIds.map(id => profiles[id]), { keys: ['name'], threshold: 0.3, ignoreLocation: true });
+        const hits = new Set(fuse.search(filterText, { limit: 100 }).map(r => r.item.id));
+        ids = orderedIds.filter(id => hits.has(id));
     }
 
-    orderedIds = getFilteredProfiles(profiles, orderedIds);
+    show(el.toolbar, total > 0);
+    show(el.noProfiles, total === 0);
+    show(el.noSearch, total > 0 && ids.length === 0);
+    show(el.list, ids.length > 0);
+    focusedIndex = -1;
 
-    const totalProfiles = Object.keys(profiles).length;
-    const hasProfiles = totalProfiles > 0;
-
-    if (el.profileListToolbar) {
-        el.profileListToolbar.style.display = hasProfiles ? 'flex' : 'none';
-    }
-
-    if (totalProfiles === 0) {
-        el.noProfilesMsg.style.display = 'flex';
-        el.noSearchResultsMsg.style.display = 'none';
-        listEl.style.display = 'none';
-        selectedProfileIds.clear();
-        updateProfileBulkUI();
+    if (!ids.length) {
+        el.list.replaceChildren();
+        updateBulkUI();
+        if (total > 0) announce('No profiles match your search.');
         return;
     }
 
-    el.noProfilesMsg.style.display = 'none';
-
-    if (orderedIds.length === 0) {
-        listEl.style.display = 'none';
-        el.noSearchResultsMsg.style.display = 'flex';
-        selectedProfileIds.clear();
-        updateProfileBulkUI();
-        announceToScreenReader('No profiles match your search.');
-        return;
-    }
-
-    el.noSearchResultsMsg.style.display = 'none';
-    listEl.style.display = 'block';
-
-    if (currentProfileFilter && orderedIds.length !== allOrderedIds.length) {
-        announceToScreenReader(`${orderedIds.length} of ${allOrderedIds.length} profiles match your search.`);
-    }
-
-    const validExtIds = new Set(allFetchedExtensions.map(e => e.id));
     const frag = document.createDocumentFragment();
+    ids.forEach((id, i) => frag.append(buildProfileRow(profiles[id], i)));
+    el.list.replaceChildren(frag);
+    updateBulkUI();
 
-    orderedIds.forEach((profileId, index) => {
-        const profile = profiles[profileId];
-        if (!profile) return;
-
-        const li = document.createElement('li');
-        li.className = 'profile-list-item';
-        li.dataset.profileid = profileId;
-        li.dataset.index = index;
-        li.setAttribute('role', 'listitem');
-        li.setAttribute('tabindex', '-1');
-        if (selectedProfileIds.has(profileId)) li.classList.add('selected');
-
-        const cb = document.createElement('input');
-        cb.type = 'checkbox';
-        cb.className = 'profile-select-checkbox';
-        cb.dataset.profileid = profileId;
-        cb.checked = selectedProfileIds.has(profileId);
-        cb.setAttribute('aria-label', `Select profile ${sanitizeText(profile.name)}`);
-        cb.setAttribute('tabindex', '0');
-
-        const details = document.createElement('div');
-        details.className = 'profile-item-details';
-        details.title = sanitizeText(profile.name);
-
-        const nameSpan = document.createElement('span');
-        nameSpan.className = 'profile-item-name';
-        nameSpan.textContent = sanitizeText(profile.name);
-        details.appendChild(nameSpan);
-
-        const meta = document.createElement('div');
-        meta.className = 'profile-item-meta';
-
-        const managedExtIds = Object.keys(profile.extensionStates || {}).filter(id => validExtIds.has(id));
-        const extCount = managedExtIds.length;
-
-        if (extCount === 0) {
-            const emptyWarning = document.createElement('span');
-            emptyWarning.className = 'profile-empty-warning';
-            emptyWarning.textContent = 'Empty';
-            emptyWarning.setAttribute('aria-label', 'This profile has no extensions configured');
-            emptyWarning.title = 'No extensions in this profile';
-            meta.appendChild(emptyWarning);
-        }
-
-        if (profile.shortcut) {
-            const scSpan = document.createElement('span');
-            scSpan.className = 'profile-item-shortcut';
-            scSpan.appendChild(makeImg(ICON.shortcut, 'Shortcut'));
-            scSpan.appendChild(document.createTextNode(` ${sanitizeText(profile.shortcut)}`));
-            scSpan.setAttribute('aria-label', `Shortcut: ${sanitizeText(profile.shortcut)}`);
-            meta.appendChild(scSpan);
-        }
-
-        details.appendChild(meta);
-
-        const actions = document.createElement('div');
-        actions.className = 'profile-item-actions';
-
-        const mkBtn = ({ cls, title, text, icon, ariaLabel }) => {
-            const btn = document.createElement('button');
-            btn.className = `button-small ${cls}`;
-            btn.title = title;
-            if (ariaLabel) btn.setAttribute('aria-label', ariaLabel);
-            if (icon) btn.appendChild(makeImg(icon));
-            if (text) btn.appendChild(document.createTextNode(text));
-            btn.dataset.profileid = profileId;
-            return btn;
-        };
-
-        actions.appendChild(mkBtn({
-            cls: 'button-success apply-profile-btn',
-            title: `Apply profile "${sanitizeText(profile.name)}"`,
-            text: 'Apply',
-            ariaLabel: `Apply profile ${sanitizeText(profile.name)}`
-        }));
-        actions.appendChild(mkBtn({
-            cls: 'configure-profile-btn icon-only',
-            title: `Configure "${sanitizeText(profile.name)}"`,
-            icon: ICON.configure,
-            ariaLabel: `Configure profile ${sanitizeText(profile.name)}`
-        }));
-        actions.appendChild(mkBtn({
-            cls: 'duplicate-profile-btn icon-only',
-            title: `Duplicate "${sanitizeText(profile.name)}"`,
-            icon: ICON.duplicate,
-            ariaLabel: `Duplicate profile ${sanitizeText(profile.name)}`
-        }));
-        actions.appendChild(mkBtn({
-            cls: 'button-danger delete-profile-btn icon-only',
-            title: `Delete "${sanitizeText(profile.name)}"`,
-            icon: ICON.delete,
-            ariaLabel: `Delete profile ${sanitizeText(profile.name)}`
-        }));
-
-        li.appendChild(cb);
-        li.appendChild(details);
-        li.appendChild(actions);
-        frag.appendChild(li);
-    });
-
-    listEl.appendChild(frag);
-    updateProfileBulkUI();
-    focusedProfileIndex = -1;
+    if (filterText && ids.length !== total) announce(`${ids.length} of ${total} profiles match your search.`);
 }
 
-function updateProfileBulkUI() {
-    const bulkDelete = el.bulkDeleteBtn;
-    const selAll = el.selectAllCheckbox;
-    if (!bulkDelete || !selAll) return;
+/** Re-render and re-register shortcuts after any data change. */
+const refreshAfterChange = () => Promise.all([renderProfileList(), registerKeyboardShortcuts()]);
 
-    const count = selectedProfileIds.size;
-
-    bulkDelete.classList.toggle('visible', count > 0);
-    bulkDelete.disabled = count === 0;
-    bulkDelete.replaceChildren();
-    bulkDelete.appendChild(makeImg(ICON.delete, ''));
-    if (count > 0) {
-        bulkDelete.appendChild(document.createTextNode(` Delete (${count})`));
-        bulkDelete.setAttribute('aria-label', `Delete ${count} selected profiles`);
-    } else {
-        bulkDelete.appendChild(document.createTextNode(' Delete Selected'));
-        bulkDelete.setAttribute('aria-label', 'Delete selected profiles');
-    }
-
-    const total = el.profileList?.querySelectorAll('.profile-select-checkbox').length ?? 0;
-    selAll.checked = total > 0 && count === total;
-    selAll.indeterminate = count > 0 && count < total;
-    selAll.disabled = total === 0;
+function focusRow(id) {
+    el.list.querySelector(`li[data-profileid="${CSS.escape(id)}"] .profile-select-checkbox`)?.focus();
 }
 
-function handleSelectAllProfiles(event) {
+function updateBulkUI() {
+    const count = selectedIds.size;
+    const total = el.list.querySelectorAll('.profile-select-checkbox').length;
+
+    el.bulkDelete.classList.toggle('visible', count > 0);
+    el.bulkDelete.disabled = count === 0;
+    el.bulkDelete.replaceChildren(icon('trash'), count ? ` Delete (${count})` : ' Delete Selected');
+    el.bulkDelete.setAttribute('aria-label', count ? `Delete ${count} selected profiles` : 'Delete selected profiles');
+
+    el.selectAll.checked = total > 0 && count === total;
+    el.selectAll.indeterminate = count > 0 && count < total;
+    el.selectAll.disabled = total === 0;
+}
+
+function setRowSelected(id, selected, li) {
+    if (selected) selectedIds.add(id); else selectedIds.delete(id);
+    li?.classList.toggle('selected', selected);
+}
+
+function handleSelectAll(event) {
     const checked = event.target.checked;
-    el.profileList?.querySelectorAll('.profile-select-checkbox').forEach(cb => {
+    el.list.querySelectorAll('.profile-select-checkbox').forEach(cb => {
         cb.checked = checked;
-        const id = cb.dataset.profileid;
-        const li = cb.closest('li');
-        if (checked) { selectedProfileIds.add(id); li?.classList.add('selected'); }
-        else { selectedProfileIds.delete(id); li?.classList.remove('selected'); }
+        setRowSelected(cb.dataset.profileid, checked, cb.closest('li'));
     });
-    updateProfileBulkUI();
-    announceToScreenReader(checked ? 'All profiles selected' : 'All profiles deselected');
+    updateBulkUI();
+    announce(checked ? 'All profiles selected' : 'All profiles deselected');
 }
 
-async function handleProfileListClick(event) {
+const rowActions = {
+    apply:     id => applyProfileAndRefresh(id),
+    configure: id => openConfigView(id),
+    duplicate: id => duplicateExisting(id),
+    delete:    id => deleteWithConfirm([id]),
+};
+
+function handleListClick(event) {
     const li = event.target.closest('li[data-profileid]');
-    if (li) {
-        const items = Array.from(el.profileList?.querySelectorAll('li[data-profileid]') || []);
-        focusedProfileIndex = items.indexOf(li);
-    }
+    if (li) focusedIndex = Number(li.dataset.index);
 
     if (event.target.matches('.profile-select-checkbox')) {
-        const id = event.target.dataset.profileid;
-        const li = event.target.closest('li');
-        if (event.target.checked) { selectedProfileIds.add(id); li?.classList.add('selected'); }
-        else { selectedProfileIds.delete(id); li?.classList.remove('selected'); }
-        updateProfileBulkUI();
+        setRowSelected(event.target.dataset.profileid, event.target.checked, li);
+        updateBulkUI();
         return;
     }
-
-    const btn = event.target.closest('button[data-profileid]');
-    if (!btn) return;
-    const id = btn.dataset.profileid;
-    if (!id) return;
-
-    if (btn.classList.contains('delete-profile-btn')) await deleteProfiles(new Set([id]));
-    else if (btn.classList.contains('apply-profile-btn')) await applyProfileAndRefresh(id);
-    else if (btn.classList.contains('configure-profile-btn')) await switchToProfileConfigView(id);
-    else if (btn.classList.contains('duplicate-profile-btn')) await duplicateProfile(id);
+    const btn = event.target.closest('button[data-action]');
+    if (btn) rowActions[btn.dataset.action]?.(btn.dataset.profileid);
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// PROFILE CRUD
+// PROFILE CRUD (thin wrappers over the shared data layer)
 // ═════════════════════════════════════════════════════════════════════════════
 
-async function addProfile(profileName) {
-    const name = profileName.trim();
-    if (!name) { Status.error('Profile name cannot be empty.'); return false; }
-    if (name.length > 50) { Status.error('Profile name must be 50 characters or fewer.'); return false; }
-
-    const store = await loadProfileStore();
-    if (Object.values(store.profiles).some(p => p.name.toLowerCase() === name.toLowerCase())) {
-        Status.error(`Profile "${sanitizeText(name)}" already exists.`);
-        return false;
-    }
-
-    const id = generateProfileId();
-    store.profiles[id] = { id, name, extensionStates: {}, shortcut: null };
-    store.order.push(id);
-    await saveProfileStore(store);
-
-    currentProfileFilter = '';
-    if (el.profileSearchInput) el.profileSearchInput.value = '';
-
-    invalidateProfileFuse();
-    await renderProfileList();
-    updateProfileStats();
-    Status.success(`Profile "${sanitizeText(name)}" added.`);
-    announceToScreenReader(`Profile ${name} created.`);
-    await registerKeyboardShortcuts();
-
-    const newItem = el.profileList?.querySelector(`li[data-profileid="${id}"] .profile-select-checkbox`);
-    newItem?.focus();
-    return true;
+/** Trims and validates a profile name; returns the clean name or null (after reporting). */
+async function validateName(raw, excludeId = null) {
+    const name = sanitizeText(raw).trim();
+    const fail = msg => { Status.error(msg); return null; };
+    if (!name) return fail('Profile name cannot be empty.');
+    if (name.length > MAX_NAME_LENGTH) return fail(`Profile name must be ${MAX_NAME_LENGTH} characters or fewer.`);
+    if (await isProfileNameTaken(name, excludeId)) return fail(`Profile "${name}" already exists.`);
+    return name;
 }
 
-async function deleteProfiles(idsSet) {
-    if (idsSet.size === 0) return false;
+async function createAndShow(name, extensionStates, successMessage) {
+    const id = await createProfile(name, extensionStates);
+    if (!id) { Status.error('Could not create profile.'); return null; }
 
-    const store = await loadProfileStore();
-    const profileNames = Array.from(idsSet)
-        .map(id => `"${sanitizeText(store.profiles[id]?.name)}"`)
-        .filter(Boolean)
-        .join(', ');
-
-    const confirmed = await showCustomConfirm(
-        `Delete ${idsSet.size} profile(s)?\n\n${profileNames}\n\nThis cannot be undone.`,
-        'Delete Profiles'
-    );
-    if (!confirmed) {
-        Status.info('Deletion cancelled.');
-        return false;
-    }
-
-    let deleted = 0;
-    idsSet.forEach(id => {
-        if (store.profiles[id]) { delete store.profiles[id]; deleted++; }
-    });
-    store.order = store.order.filter(id => !idsSet.has(id));
-
-    if (deleted > 0) {
-        await saveProfileStore(store);
-        selectedProfileIds.clear();
-        invalidateProfileFuse();
-        await renderProfileList();
-        updateProfileStats();
-        Status.success(`${deleted} profile(s) deleted.`);
-        announceToScreenReader(`${deleted} profile${deleted === 1 ? '' : 's'} deleted.`);
-        await registerKeyboardShortcuts();
-
-        const nextFocus = el.profileList?.querySelector('li[data-profileid] .profile-select-checkbox');
-        if (nextFocus) nextFocus.focus();
-        else el.newProfileNameInput?.focus();
-    }
-    return true;
+    filterText = '';
+    el.search.value = '';
+    await refreshAfterChange();
+    Status.success(successMessage);
+    announce(successMessage);
+    focusRow(id);
+    return id;
 }
 
-async function duplicateProfile(sourceId) {
-    const store = await loadProfileStore();
-    const source = store.profiles[sourceId];
-    if (!source) { Status.error('Source profile not found.'); return false; }
-
-    let newName = `${source.name} (Copy)`;
-    let counter = 1;
-    while (Object.values(store.profiles).some(p => p.name.toLowerCase() === newName.toLowerCase())) {
-        counter++;
-        newName = `${source.name} (Copy ${counter})`;
-    }
-
-    const id = generateProfileId();
-    store.profiles[id] = {
-        id,
-        name: newName,
-        extensionStates: structuredClone(source.extensionStates ?? {}),
-        shortcut: null,
-    };
-    store.order.push(id);
-    await saveProfileStore(store);
-
-    invalidateProfileFuse();
-    await renderProfileList();
-    updateProfileStats();
-    Status.success(`Profile duplicated as "${sanitizeText(newName)}".`);
-    announceToScreenReader(`Profile duplicated as ${newName}.`);
-    await registerKeyboardShortcuts();
-
-    const newItem = el.profileList?.querySelector(`li[data-profileid="${id}"] .profile-select-checkbox`);
-    newItem?.focus();
-    return true;
+async function addProfile(rawName) {
+    const name = await validateName(rawName);
+    return name ? Boolean(await createAndShow(name, {}, `Profile "${name}" added.`)) : false;
 }
 
-async function createProfileFromCurrentState() {
-    const profileName = await showCustomPrompt(
-        'Enter a name for the new profile:',
-        'Current State Profile',
-        'Create Profile from Current State'
-    );
-    if (profileName === null) return;
+async function createFromCurrentState() {
+    const input = await showPrompt('Enter a name for the new profile:', 'Current State Profile', 'Create Profile from Current State');
+    if (input === null) return;
+    const name = await validateName(input);
+    if (!name) return;
 
-    const name = profileName.trim();
-    if (!name) { Status.error('Profile name cannot be empty.'); return; }
-    if (name.length > 50) { Status.error('Profile name must be 50 characters or fewer.'); return; }
+    const states = {};
+    for (const ext of allExtensions) if (ext.mayDisable) states[ext.id] = ext.enabled;
+    await createAndShow(name, states, `Profile "${name}" created from current state.`);
+}
 
-    const store = await loadProfileStore();
-    if (Object.values(store.profiles).some(p => p.name.toLowerCase() === name.toLowerCase())) {
-        Status.error(`Profile "${sanitizeText(name)}" already exists.`);
-        return;
-    }
+async function duplicateExisting(sourceId) {
+    const id = await duplicateProfile(sourceId);
+    if (!id) return Status.error('Source profile not found.');
 
-    const extensionStates = {};
-    allFetchedExtensions.forEach(ext => { if (ext.mayDisable) extensionStates[ext.id] = ext.enabled; });
+    await refreshAfterChange();
+    const copy = await getProfileById(id);
+    const message = `Profile duplicated as "${sanitizeText(copy?.name)}".`;
+    Status.success(message);
+    announce(message);
+    focusRow(id);
+}
 
-    const id = generateProfileId();
-    store.profiles[id] = { id, name, extensionStates, shortcut: null };
-    store.order.push(id);
-    await saveProfileStore(store);
+async function deleteWithConfirm(ids) {
+    if (!ids.length) return;
+    const { profiles } = await loadProfileStore();
+    const names = ids.map(id => profiles[id] && `"${sanitizeText(profiles[id].name)}"`).filter(Boolean).join(', ');
 
-    invalidateProfileFuse();
+    const ok = await showConfirm(`Delete ${ids.length} profile(s)?\n\n${names}\n\nThis cannot be undone.`, 'Delete Profiles');
+    if (!ok) return Status.info('Deletion cancelled.');
+
+    const deleted = await deleteProfiles(ids);
+    if (!deleted) return Status.error('Could not delete profiles.');
+
+    ids.forEach(id => selectedIds.delete(id));
     await renderProfileList();
-    updateProfileStats();
-    Status.success(`Profile "${sanitizeText(name)}" created from current state.`);
-    announceToScreenReader(`Profile ${name} created from current state.`);
-    await registerKeyboardShortcuts();
+    const message = `${deleted} profile${deleted === 1 ? '' : 's'} deleted.`;
+    Status.success(message);
+    announce(message);
 
-    const newItem = el.profileList?.querySelector(`li[data-profileid="${id}"] .profile-select-checkbox`);
-    newItem?.focus();
+    const next = el.list.querySelector('.profile-select-checkbox');
+    (next ?? el.newName).focus();
 }
 
 async function applyProfileAndRefresh(profileId) {
-    showLoading();
-    setListBusy(true);
+    setBusy(true);
     try {
         await applyProfile(profileId, extensionMap);
         await refreshExtensionData();
         await renderProfileList();
-        updateProfileStats();
     } finally {
-        hideLoading();
-        setListBusy(false);
+        setBusy(false);
     }
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// PROFILE CONFIGURATION VIEW
+// CONFIG VIEW
 // ═════════════════════════════════════════════════════════════════════════════
 
-async function switchToProfileConfigView(profileId) {
-    currentConfiguringId = profileId;
-    isConfigDirty = false;
-    updateConfigDirtyState();
+function setDirty(dirty) {
+    isDirty = dirty;
+    show(el.cfgDirty, dirty);
+    el.saveBtn.classList.toggle('button-primary-dirty', dirty);
+}
+const markDirty = () => { if (!isDirty) setDirty(true); };
 
-    const { profiles } = await loadProfileStore();
-    const profile = profiles[profileId];
-    if (!profile) { await switchToProfileListView(); return; }
+function showShortcutMessage(msg, type) {
+    const m = el.cfgShortcutMsg;
+    m.className = `feedback-message ${type === 'success' ? 'success-message' : type === 'error' ? 'error-message' : 'info-message'}`;
+    m.textContent = sanitizeText(msg);
+    m.hidden = false;
+}
+function hideShortcutMessage() {
+    el.cfgShortcutMsg.textContent = '';
+    el.cfgShortcutMsg.hidden = true;
+}
 
-    if (el.mainView) el.mainView.style.display = 'none';
-    el.profileConfigSection.style.display = 'block';
+async function openConfigView(profileId) {
+    const profile = await getProfileById(profileId);
+    if (!profile) return renderProfileList();
 
-    if (el.profileConfigTitle) el.profileConfigTitle.textContent = `Configure: ${sanitizeText(profile.name)}`;
-    if (el.profileConfigNameInput) {
-        el.profileConfigNameInput.value = profile.name;
-        el.profileConfigNameInput.dataset.originalValue = profile.name;
-    }
-    if (el.profileConfigShortcutInput) {
-        const normalized = profile.shortcut ? (normalizeShortcut(profile.shortcut) ?? '') : '';
-        el.profileConfigShortcutInput.value = normalized;
-        el.profileConfigShortcutInput.dataset.originalValue = normalized;
-        el.profileConfigShortcutInput.placeholder = 'Click Record to capture';
-    }
+    configuringId = profileId;
+    setDirty(false);
+    cfgChecked.clear();
+
+    show(el.mainView, false);
+    show(el.config, true);
+
+    el.cfgTitle.textContent = `Configure: ${sanitizeText(profile.name)}`;
+    el.cfgName.value = profile.name;
+    el.cfgShortcut.value = normalizeShortcut(profile.shortcut) ?? '';
+    el.cfgSearch.value = '';
     hideShortcutMessage();
 
-    profileConfigAllExts = allFetchedExtensions
+    cfgExtensions = allExtensions
         .filter(ext => ext.mayDisable)
-        .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-    profileConfigState.clear();
-    if (el.profileConfigSearch) {
-        el.profileConfigSearch.value = '';
-        el.profileConfigSearch.dataset.originalValue = '';
-    }
+        .sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' }));
 
-    await renderProfileConfigList();
-    updateConfigSummary(profile);
-    el.profileConfigNameInput?.focus();
+    renderConfigList(profile.extensionStates);
+    renderSummary(profile.extensionStates);
+    el.cfgName.focus();
 }
 
-function updateConfigSummary(profile) {
-    if (!el.configSummaryContent) return;
-    const states = profile?.extensionStates || {};
-    const validExtIds = new Set(allFetchedExtensions.map(e => e.id));
-    const managedIds = Object.keys(states).filter(id => validExtIds.has(id));
-    const enabledCount = managedIds.filter(id => states[id]).length;
-    const totalCount = managedIds.length;
+async function closeConfigView() {
+    if (isDirty && !(await showConfirm('You have unsaved changes. Discard them and go back?', 'Unsaved Changes'))) return;
 
-    el.configSummaryContent.replaceChildren();
-    const createStat = (number, label) => {
-        const div = document.createElement('div');
-        div.className = 'summary-stat';
-        const numSpan = document.createElement('span');
-        numSpan.className = 'summary-number';
-        numSpan.textContent = String(number);
-        const labelSpan = document.createElement('span');
-        labelSpan.className = 'summary-label';
-        labelSpan.textContent = label;
-        div.append(numSpan, labelSpan);
+    configuringId = null;
+    setDirty(false);
+    stopRecording();
+    show(el.config, false);
+    show(el.mainView, true);
+    await renderProfileList();
+    el.newName.focus();
+}
+
+function renderSummary(states = {}) {
+    const ids = Object.keys(states).filter(id => extensionMap.has(id));
+    const enabled = ids.filter(id => states[id]).length;
+
+    const stat = (n, label) => {
+        const div = h('div', 'summary-stat');
+        div.append(h('span', 'summary-number', String(n)), h('span', 'summary-label', label));
         return div;
     };
-    el.configSummaryContent.append(
-        createStat(enabledCount, 'Enabled'),
-        createStat(totalCount - enabledCount, 'Disabled'),
-        createStat(totalCount, 'Total')
-    );
-
-    const emptyWarning = document.getElementById('config-empty-warning');
-    if (emptyWarning) {
-        emptyWarning.style.display = totalCount === 0 ? 'flex' : 'none';
-    }
+    el.cfgSummary.replaceChildren(stat(enabled, 'Enabled'), stat(ids.length - enabled, 'Disabled'), stat(ids.length, 'Total'));
+    show(el.cfgEmptyWarn, ids.length === 0);
 }
 
-function updateConfigDirtyState() {
-    if (el.configDirtyIndicator) {
-        el.configDirtyIndicator.style.display = isConfigDirty ? 'flex' : 'none';
-    }
-    if (el.saveProfileConfigBtn) {
-        el.saveProfileConfigBtn.classList.toggle('button-primary-dirty', isConfigDirty);
-    }
-}
-
-function markConfigDirty() {
-    if (!isConfigDirty) {
-        isConfigDirty = true;
-        updateConfigDirtyState();
-    }
-}
-
-function createProfileConfigRow(ext, checked, searchTerm) {
-    const item = document.createElement('div');
-    item.className = 'profile-config-extension-item';
+function buildConfigRow(ext, checked, term) {
+    const item = h('div', 'profile-config-extension-item');
     item.dataset.extensionId = ext.id;
     item.setAttribute('role', 'listitem');
 
-    const cb = document.createElement('input');
+    const cb = h('input', 'profile-config-ext-checkbox');
     cb.type = 'checkbox';
     cb.id = `profile-cfg-ext-${ext.id}`;
-    cb.className = 'profile-config-ext-checkbox';
     cb.dataset.extensionId = ext.id;
     cb.checked = checked;
 
-    const icon = document.createElement('img');
-    icon.src = ext.icons?.find(i => i.size >= 16)?.url || DEFAULT_ICON_PLACEHOLDER;
-    icon.alt = '';
-    icon.className = 'extension-icon-small';
-    icon.loading = 'lazy';
-    icon.onerror = function() {
-        if (this.src !== DEFAULT_ICON_PLACEHOLDER) {
-            this.src = DEFAULT_ICON_PLACEHOLDER;
-            this.onerror = null;
-        }
-    };
+    const img = h('img', 'extension-icon-small');
+    img.alt = '';
+    img.loading = 'lazy';
+    img.src = ext.icons?.find(i => i.size >= 16)?.url || DEFAULT_ICON_PLACEHOLDER;
+    img.onerror = () => { img.onerror = null; img.src = DEFAULT_ICON_PLACEHOLDER; };
 
-    const label = document.createElement('label');
+    const name = ext.name || '';
+    const label = h('label');
     label.htmlFor = cb.id;
-    label.title = ext.name || '';
+    label.title = name;
+    const at = term ? name.toLowerCase().indexOf(term) : -1;
+    if (at >= 0) label.append(name.slice(0, at), h('mark', null, name.slice(at, at + term.length)), name.slice(at + term.length));
+    else label.textContent = name;
 
-    if (searchTerm) {
-        const lowerName = (ext.name || '').toLowerCase();
-        const idx = lowerName.indexOf(searchTerm);
-        if (idx >= 0) {
-            label.append(
-                document.createTextNode(ext.name.slice(0, idx)),
-                Object.assign(document.createElement('mark'), { textContent: ext.name.slice(idx, idx + searchTerm.length) }),
-                document.createTextNode(ext.name.slice(idx + searchTerm.length))
-            );
-        } else {
-            label.textContent = ext.name || '';
-        }
-    } else {
-        label.textContent = ext.name || '';
-    }
-
-    item.append(cb, icon, label);
+    item.append(cb, img, label);
     return item;
 }
 
-async function renderProfileConfigList() {
-    const search = (el.profileConfigSearch?.value ?? '').toLowerCase().trim();
-    let exts = profileConfigAllExts;
-
-    if (search && extensionFuse) {
-        const results = extensionFuse.search(search, { limit: 200 });
-        exts = results.map(r => r.item);
-    } else if (search) {
-        exts = profileConfigAllExts.filter(ext =>
-            ext._searchName.includes(search) ||
-            ext._searchDesc.includes(search) ||
-            ext._searchId.includes(search)
-        );
-    }
-
-    const { profiles } = await loadProfileStore();
-    const states = profiles[currentConfiguringId]?.extensionStates ?? {};
+/** `states` is the saved profile state; pending UI changes in cfgChecked win over it. */
+function renderConfigList(states) {
+    const term = el.cfgSearch.value.toLowerCase().trim();
+    const exts = !term ? cfgExtensions
+        : extensionFuse ? extensionFuse.search(term, { limit: 200 }).map(r => r.item)
+        : cfgExtensions.filter(e => e._searchName.includes(term) || e._searchDesc.includes(term) || e._searchId.includes(term));
 
     const frag = document.createDocumentFragment();
-    for (const ext of exts) {
-        const checked = profileConfigState.has(ext.id)
-            ? profileConfigState.get(ext.id)
-            : (states[ext.id] ?? ext.enabled);
-        frag.appendChild(createProfileConfigRow(ext, checked, search));
-    }
-
-    el.profileConfigExtList.replaceChildren(frag);
-
-    const noResults = el.profileConfigSection?.querySelector('.config-no-results');
-    if (noResults) {
-        noResults.style.display = exts.length === 0 ? 'block' : 'none';
-    }
+    for (const ext of exts) frag.append(buildConfigRow(ext, resolveChecked(ext, states), term));
+    el.cfgExtList.replaceChildren(frag);
+    show(el.cfgNoResults, exts.length === 0);
 }
 
-async function saveProfileConfig() {
-    if (!currentConfiguringId) return;
+const resolveChecked = (ext, states) => cfgChecked.get(ext.id) ?? states?.[ext.id] ?? ext.enabled;
 
-    const store = await loadProfileStore();
-    const profile = store.profiles[currentConfiguringId];
+// The saved states are re-read only when needed, then cached for the open config view.
+let cfgSavedStates = {};
+async function rerenderConfigList() {
+    cfgSavedStates = (await getProfileById(configuringId))?.extensionStates ?? {};
+    renderConfigList(cfgSavedStates);
+}
+
+async function saveConfig() {
+    if (!configuringId) return;
+    const profile = await getProfileById(configuringId);
     if (!profile) return;
 
-    const newName = el.profileConfigNameInput?.value.trim() ?? '';
-    if (!newName) { Status.error('Profile name cannot be empty.'); return; }
-    if (newName.length > 50) { Status.error('Profile name must be 50 characters or fewer.'); return; }
+    const name = await validateName(el.cfgName.value, configuringId);
+    if (!name) return;
 
-    const nameTaken = Object.values(store.profiles).some(
-        p => p.name.toLowerCase() === newName.toLowerCase() && p.id !== currentConfiguringId
-    );
-    if (nameTaken) { Status.error(`Name "${sanitizeText(newName)}" already in use.`); return; }
-
-    const rawShortcut = el.profileConfigShortcutInput?.value.trim() || null;
-    let validatedShortcut = null;
+    const rawShortcut = el.cfgShortcut.value.trim();
+    let shortcut = null;
     if (rawShortcut) {
-        const existing = await getExistingShortcuts(currentConfiguringId);
-        const result = validateShortcut(rawShortcut, existing);
-        if (!result.isValid) {
-            showShortcutMessage(result.message, 'error');
-            return;
-        }
-        validatedShortcut = result.normalizedShortcut;
+        const result = validateShortcut(rawShortcut, await getExistingShortcuts(configuringId));
+        if (!result.isValid) return showShortcutMessage(result.message, 'error');
+        shortcut = result.normalizedShortcut;
     }
 
-    const newStates = {};
-    profileConfigAllExts.forEach(ext => {
-        newStates[ext.id] = profileConfigState.has(ext.id)
-            ? profileConfigState.get(ext.id)
-            : (profile.extensionStates[ext.id] ?? ext.enabled);
-    });
+    // Merge so entries for extensions not shown here are preserved.
+    const extensionStates = { ...profile.extensionStates };
+    for (const ext of cfgExtensions) extensionStates[ext.id] = resolveChecked(ext, profile.extensionStates);
 
-    profile.name = newName;
-    profile.extensionStates = newStates;
-    profile.shortcut = validatedShortcut;
-
-    await saveProfileStore(store);
-
-    if (el.profileConfigNameInput) el.profileConfigNameInput.dataset.originalValue = newName;
-    if (el.profileConfigShortcutInput) el.profileConfigShortcutInput.dataset.originalValue = validatedShortcut || '';
-    isConfigDirty = false;
-    updateConfigDirtyState();
-    updateConfigSummary(profile);
-
-    invalidateProfileFuse();
-    Status.success(`Saved "${sanitizeText(profile.name)}".`);
-    announceToScreenReader(`Profile ${profile.name} saved.`);
-    await registerKeyboardShortcuts();
-}
-
-function showShortcutMessage(msg, type) {
-    const m = el.profileConfigShortcutMessage;
-    if (!m) return;
-    m.className = `feedback-message ${type === 'success' ? 'success-message' : type === 'error' ? 'error-message' : 'info-message'}`;
-    m.textContent = sanitizeText(msg);
-    m.style.display = 'flex';
-}
-
-function hideShortcutMessage() {
-    const m = el.profileConfigShortcutMessage;
-    if (!m) return;
-    m.textContent = '';
-    m.style.display = 'none';
-}
-
-// ═════════════════════════════════════════════════════════════════════════════
-// SHORTCUT RECORDING
-// ═════════════════════════════════════════════════════════════════════════════
-
-function startRecordingShortcut() {
-    isRecordingShortcut = true;
-    const input = el.profileConfigShortcutInput;
-    const btn = el.shortcutRecordBtn;
-    if (input) {
-        input.value = '';
-        input.placeholder = 'Press keys…';
-        input.classList.add('recording');
-        input.focus();
+    if (!(await updateProfile(configuringId, { name, extensionStates, shortcut }))) {
+        return Status.error('Could not save profile.');
     }
-    if (btn) {
-        btn.classList.add('recording');
-        btn.replaceChildren();
-        btn.appendChild(makeImg(ICON.shortcut, ''));
-        btn.appendChild(document.createTextNode(' Stop'));
-        btn.setAttribute('aria-pressed', 'true');
-    }
+
+    cfgChecked.clear();
+    setDirty(false);
+    el.cfgTitle.textContent = `Configure: ${name}`;
+    el.cfgName.value = name;
+    el.cfgShortcut.value = shortcut ?? '';
+    renderSummary(extensionStates);
+    Status.success(`Saved "${name}".`);
+    announce(`Profile ${name} saved.`);
+}
+
+// ─── Shortcut recording ──────────────────────────────────────────────────────
+
+function setRecording(on) {
+    recording = on;
+    el.cfgShortcut.classList.toggle('recording', on);
+    el.cfgShortcut.placeholder = on ? 'Press keys…' : 'Click Record to capture';
+    el.recordBtn.classList.toggle('recording', on);
+    el.recordBtn.setAttribute('aria-pressed', String(on));
+    el.recordBtn.replaceChildren(icon('keyboard'), on ? ' Stop' : ' Record');
+}
+const stopRecording = () => setRecording(false);
+
+function startRecording() {
+    el.cfgShortcut.value = '';
+    setRecording(true);
+    el.cfgShortcut.focus();
     showShortcutMessage('Press a combination like Ctrl+Shift+P. Press Esc to cancel.', 'info');
 }
 
-function stopRecordingShortcut() {
-    isRecordingShortcut = false;
-    const input = el.profileConfigShortcutInput;
-    const btn = el.shortcutRecordBtn;
-    if (input) {
-        input.classList.remove('recording');
-        input.placeholder = 'Click Record to capture';
-    }
-    if (btn) {
-        btn.classList.remove('recording');
-        btn.replaceChildren();
-        btn.appendChild(makeImg(ICON.shortcut, ''));
-        btn.appendChild(document.createTextNode(' Record'));
-        btn.setAttribute('aria-pressed', 'false');
-    }
-}
-
-function handleShortcutRecordKeydown(event) {
-    if (!isRecordingShortcut) return;
+async function handleRecordKeydown(event) {
+    if (!recording) return;
     event.preventDefault();
 
-    if (event.key === 'Escape') {
-        stopRecordingShortcut();
-        hideShortcutMessage();
-        return;
-    }
+    if (event.key === 'Escape') { stopRecording(); hideShortcutMessage(); return; }
+    if (['Control', 'Alt', 'Shift', 'Meta', 'Tab', 'CapsLock', 'OS'].includes(event.key)) return;
 
-    if (['Control', 'Alt', 'Shift', 'Meta', 'Tab', 'CapsLock', 'OS'].includes(event.key)) {
-        return;
-    }
+    const error = !event.ctrlKey && !event.altKey ? 'Shortcut must include Ctrl or Alt.'
+        : !event.shiftKey ? 'Shortcut must include Shift.'
+        : null;
+    if (error) return showShortcutMessage(error, 'error');
 
-    const parts = [];
-    if (event.ctrlKey) parts.push('Ctrl');
-    if (event.altKey) parts.push('Alt');
-    if (event.shiftKey) parts.push('Shift');
+    // event.code stays correct with Shift held (event.key would be "!" for Shift+1).
+    const m = /^(?:Key([A-Z])|Digit(\d))$/.exec(event.code);
+    if (!m) return showShortcutMessage('Only single letters and numbers are allowed.', 'error');
 
-    if (!event.ctrlKey && !event.altKey) {
-        showShortcutMessage('Shortcut must include Ctrl or Alt.', 'error');
-        return;
-    }
-    if (!event.shiftKey) {
-        showShortcutMessage('Shortcut must include Shift.', 'error');
-        return;
-    }
+    const combo = ['Ctrl', 'Alt', 'Shift'].filter(mod => event[`${mod.toLowerCase()}Key`]).concat(m[1] ?? m[2]).join('+');
+    el.cfgShortcut.value = combo;
+    stopRecording();
 
-    const key = event.key.length === 1 ? event.key.toUpperCase() : event.key;
-    if (!/^[A-Z0-9]$/.test(key)) {
-        showShortcutMessage('Only single letters and numbers are allowed.', 'error');
-        return;
-    }
-
-    parts.push(key);
-    const combo = parts.join('+');
-
-    if (el.profileConfigShortcutInput) {
-        el.profileConfigShortcutInput.value = combo;
-    }
-
-    (async () => {
-        const existing = await getExistingShortcuts(currentConfiguringId);
-        const result = validateShortcut(combo, existing);
-        showShortcutMessage(result.message, result.isValid ? 'success' : 'error');
-        if (result.isValid) markConfigDirty();
-    })();
-
-    stopRecordingShortcut();
-}
-
-// ═════════════════════════════════════════════════════════════════════════════
-// EVENT LISTENERS
-// ═════════════════════════════════════════════════════════════════════════════
-
-function setupListeners() {
-    el.addProfileButton?.addEventListener('click', async () => {
-        const input = el.newProfileNameInput;
-        if (input?.value.trim()) {
-            if (await addProfile(input.value.trim())) input.value = '';
-            input.focus();
-        }
-    });
-    el.newProfileNameInput?.addEventListener('keypress', e => { if (e.key === 'Enter') el.addProfileButton?.click(); });
-
-    el.profileList?.addEventListener('click', handleProfileListClick);
-    el.createFromStateButton?.addEventListener('click', createProfileFromCurrentState);
-    el.selectAllCheckbox?.addEventListener('change', handleSelectAllProfiles);
-    el.bulkDeleteBtn?.addEventListener('click', () => deleteProfiles(new Set(selectedProfileIds)));
-
-    el.saveProfileConfigBtn?.addEventListener('click', saveProfileConfig);
-    el.backToProfilesBtn?.addEventListener('click', switchToProfileListView);
-
-    el.profileConfigSearch?.addEventListener('input', debounce(() => {
-        markConfigDirty();
-        renderProfileConfigList();
-    }, 150));
-
-    el.profileConfigExtList?.addEventListener('change', event => {
-        if (event.target.classList.contains('profile-config-ext-checkbox')) {
-            profileConfigState.set(event.target.dataset.extensionId, event.target.checked);
-            markConfigDirty();
-        }
-    });
-
-    el.profileSearchInput?.addEventListener('input', debounce((e) => {
-        currentProfileFilter = e.target.value.trim();
-        renderProfileList();
-    }, 150));
-
-    const clearSearch = () => {
-        currentProfileFilter = '';
-        if (el.profileSearchInput) el.profileSearchInput.value = '';
-        renderProfileList();
-        el.profileSearchInput?.focus();
-    };
-    el.clearSearchBtn?.addEventListener('click', clearSearch);
-    el.clearSearchBtnAlt?.addEventListener('click', clearSearch);
-
-    el.shortcutRecordBtn?.addEventListener('click', () => {
-        if (isRecordingShortcut) stopRecordingShortcut();
-        else startRecordingShortcut();
-    });
-    el.shortcutClearBtn?.addEventListener('click', () => {
-        if (el.profileConfigShortcutInput) el.profileConfigShortcutInput.value = '';
-        hideShortcutMessage();
-        markConfigDirty();
-    });
-    el.profileConfigShortcutInput?.addEventListener('keydown', handleShortcutRecordKeydown);
-    el.profileConfigShortcutInput?.addEventListener('blur', () => {
-        if (isRecordingShortcut) stopRecordingShortcut();
-    });
-
-    el.profileConfigNameInput?.addEventListener('input', markConfigDirty);
-
-    el.configSelectAllBtn?.addEventListener('click', () => {
-        profileConfigAllExts.forEach(ext => profileConfigState.set(ext.id, true));
-        renderProfileConfigList();
-        markConfigDirty();
-    });
-    el.configSelectNoneBtn?.addEventListener('click', () => {
-        profileConfigAllExts.forEach(ext => profileConfigState.set(ext.id, false));
-        renderProfileConfigList();
-        markConfigDirty();
-    });
+    const result = validateShortcut(combo, await getExistingShortcuts(configuringId));
+    showShortcutMessage(result.message, result.isValid ? 'success' : 'error');
+    if (result.isValid) markDirty();
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -1105,166 +661,125 @@ function setupListeners() {
 // ═════════════════════════════════════════════════════════════════════════════
 
 function handleListKeydown(event) {
-    const listEl = el.profileList;
-    if (!listEl) return;
-    const items = Array.from(listEl.querySelectorAll('li[data-profileid]'));
-    if (items.length === 0) return;
-
+    const items = [...el.list.querySelectorAll('li[data-profileid]')];
     const active = document.activeElement;
-    const inList = !!active?.closest('#profile-management-list');
-    const inSearchOrSelectAll = !!active?.matches('#profile-search-input, #select-all-profiles-checkbox');
+    const inList = Boolean(active?.closest('#profile-management-list'));
+    const fromOutside = active === el.search || active === el.selectAll;
+    if (!items.length || (!inList && !fromOutside)) return;
 
-    if (!inList && !inSearchOrSelectAll) return;
-
-    const focusItemAt = (idx) => {
-        focusedProfileIndex = Math.max(0, Math.min(idx, items.length - 1));
-        const target = items[focusedProfileIndex]?.querySelector('.profile-select-checkbox') || items[focusedProfileIndex];
-        target?.focus();
+    const focusAt = idx => {
+        focusedIndex = Math.max(0, Math.min(idx, items.length - 1));
+        (items[focusedIndex].querySelector('.profile-select-checkbox') ?? items[focusedIndex]).focus();
     };
 
-    // Down-arrow from outside the list jumps into it
-    if (inSearchOrSelectAll && event.key === 'ArrowDown') {
-        event.preventDefault();
-        focusItemAt(0);
+    if (!inList) {
+        if (event.key === 'ArrowDown') { event.preventDefault(); focusAt(0); }
         return;
     }
-    if (!inList) return;
 
-    const currentIdx = items.findIndex(item => item.contains(active));
-    if (currentIdx >= 0) focusedProfileIndex = currentIdx;
+    const current = items.findIndex(li => li.contains(active));
+    if (current >= 0) focusedIndex = current;
+    const onCheckbox = active.classList.contains('profile-select-checkbox');
 
     switch (event.key) {
-        case 'ArrowDown':
-            event.preventDefault();
-            focusItemAt(focusedProfileIndex + 1);
-            break;
-        case 'ArrowUp':
-            event.preventDefault();
-            focusItemAt(focusedProfileIndex - 1);
-            break;
-        case 'Home':
-            event.preventDefault();
-            focusItemAt(0);
-            break;
-        case 'End':
-            event.preventDefault();
-            focusItemAt(items.length - 1);
-            break;
+        case 'ArrowDown': event.preventDefault(); focusAt(focusedIndex + 1); break;
+        case 'ArrowUp':   event.preventDefault(); focusAt(focusedIndex - 1); break;
+        case 'Home':      event.preventDefault(); focusAt(0); break;
+        case 'End':       event.preventDefault(); focusAt(items.length - 1); break;
         case 'Enter': {
-            if (active?.classList.contains('profile-select-checkbox')) return;
-            event.preventDefault();
-            const id = active?.closest('li')?.dataset.profileid;
-            if (id) switchToProfileConfigView(id);
+            if (onCheckbox) return;
+            const id = active.closest('li')?.dataset.profileid;
+            if (id) { event.preventDefault(); openConfigView(id); }
             break;
         }
         case 'Delete': {
-            if (active?.classList.contains('profile-select-checkbox')) {
-                const id = active.dataset.profileid;
-                if (id && selectedProfileIds.has(id)) {
-                    event.preventDefault();
-                    deleteProfiles(new Set([id]));
-                }
-            }
+            const id = onCheckbox ? active.dataset.profileid : null;
+            if (id && selectedIds.has(id)) { event.preventDefault(); deleteWithConfirm([id]); }
             break;
         }
     }
 }
 
 function handleGlobalKeydown(event) {
+    if (activeDialog) return;
     const active = document.activeElement;
     const isInput = active && ['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName);
-    const configOpen = el.profileConfigSection?.style.display !== 'none';
+    const configOpen = !el.config.hidden;
 
-    if (event.key === 'Escape' && configOpen && !isInput) {
-        event.preventDefault();
-        switchToProfileListView();
+    if (configOpen) {
+        if (isInput) return;
+        if (event.key === 'Escape') { event.preventDefault(); closeConfigView(); }
+        else if (event.key === '/' || (event.ctrlKey && event.key.toLowerCase() === 'f')) {
+            event.preventDefault();
+            el.cfgSearch.focus();
+            el.cfgSearch.select();
+        }
         return;
     }
 
-    if (!isInput && !configOpen && event.ctrlKey && event.shiftKey) {
-        switch (event.key.toUpperCase()) {
-            case 'N':
-                event.preventDefault();
-                el.newProfileNameInput?.focus();
-                el.newProfileNameInput?.select();
-                break;
-            case 'A':
-                event.preventDefault();
-                if (el.selectAllCheckbox) {
-                    el.selectAllCheckbox.checked = !el.selectAllCheckbox.checked;
-                    el.selectAllCheckbox.dispatchEvent(new Event('change'));
-                }
-                break;
-        }
-    }
-
-    if (configOpen && !isInput) {
-        if (event.key === '/' || (event.ctrlKey && event.key.toUpperCase() === 'F')) {
-            event.preventDefault();
-            el.profileConfigSearch?.focus();
-            el.profileConfigSearch?.select();
-        }
-    }
+    if (isInput || !event.ctrlKey || !event.shiftKey) return;
+    const key = event.key.toUpperCase();
+    if (key === 'N') { event.preventDefault(); el.newName.focus(); el.newName.select(); }
+    else if (key === 'A') { event.preventDefault(); el.selectAll.click(); }
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// BEFOREUNLOAD HANDLER
+// WIRING & INIT
 // ═════════════════════════════════════════════════════════════════════════════
 
-function handleBeforeUnload(event) {
-    if (isConfigDirty) {
-        event.preventDefault();
-        event.returnValue = '';
-        return '';
-    }
-}
+function setupListeners() {
+    // Create
+    el.addBtn.addEventListener('click', async () => {
+        if (el.newName.value.trim() && await addProfile(el.newName.value)) el.newName.value = '';
+        el.newName.focus();
+    });
+    el.newName.addEventListener('keydown', e => { if (e.key === 'Enter') el.addBtn.click(); });
+    el.fromStateBtn.addEventListener('click', createFromCurrentState);
 
-// ═════════════════════════════════════════════════════════════════════════════
-// INITIALIZATION
-// ═════════════════════════════════════════════════════════════════════════════
+    // List
+    el.list.addEventListener('click', handleListClick);
+    el.selectAll.addEventListener('change', handleSelectAll);
+    el.bulkDelete.addEventListener('click', () => deleteWithConfirm([...selectedIds]));
 
-function cacheElements() {
-    el = {
-        loadingIndicator:           document.getElementById('loading-indicator'),
-        newProfileNameInput:        document.getElementById('new-profile-name'),
-        addProfileButton:           document.getElementById('add-profile-btn'),
-        createFromStateButton:      document.getElementById('create-from-state-btn'),
-        profileListToolbar:         document.getElementById('profile-list-toolbar'),
-        profileList:                document.getElementById('profile-management-list'),
-        noProfilesMsg:              document.getElementById('no-profiles-msg'),
-        noSearchResultsMsg:         document.getElementById('no-search-results-msg'),
-        clearSearchBtn:             document.getElementById('clear-search-btn'),
-        clearSearchBtnAlt:          document.getElementById('clear-search-btn-alt'),
-        profileConfigSection:       document.getElementById('profile-config-section'),
-        profileConfigTitle:         document.getElementById('profile-config-title'),
-        profileConfigNameInput:     document.getElementById('profile-config-name-input'),
-        profileConfigShortcutInput: document.getElementById('profile-config-shortcut-input'),
-        profileConfigShortcutMessage: document.getElementById('profile-config-shortcut-message'),
-        profileConfigSearch:        document.getElementById('profile-config-search'),
-        profileConfigExtList:       document.getElementById('profile-config-extension-list'),
-        saveProfileConfigBtn:       document.getElementById('save-profile-config-btn'),
-        backToProfilesBtn:          document.getElementById('back-to-profiles-btn'),
-        selectAllCheckbox:          document.getElementById('select-all-profiles-checkbox'),
-        bulkDeleteBtn:              document.getElementById('modal-bulk-delete-profiles-btn'),
-        shortcutRecordBtn:          document.getElementById('shortcut-record-btn'),
-        shortcutClearBtn:           document.getElementById('shortcut-clear-btn'),
-        mainView:                   document.getElementById('main-view'),
-        profileSearchInput:         document.getElementById('profile-search-input'),
-        configDirtyIndicator:       document.getElementById('config-dirty-indicator'),
-        configSummaryContent:       document.getElementById('config-summary-content'),
-        configSelectAllBtn:         document.getElementById('config-select-all-btn'),
-        configSelectNoneBtn:        document.getElementById('config-select-none-btn'),
-        ariaLiveRegion:             document.getElementById('aria-live-region'),
+    el.search.addEventListener('input', debounce(e => { filterText = e.target.value.trim(); renderProfileList(); }, 150));
+    const clearSearch = () => { filterText = ''; el.search.value = ''; renderProfileList(); el.search.focus(); };
+    el.clearSearch.addEventListener('click', clearSearch);
+    el.clearSearchAlt.addEventListener('click', clearSearch);
+
+    // Config view
+    el.saveBtn.addEventListener('click', saveConfig);
+    el.backBtn.addEventListener('click', closeConfigView);
+    el.cfgName.addEventListener('input', markDirty);
+    el.cfgSearch.addEventListener('input', debounce(rerenderConfigList, 150)); // searching is not an edit
+
+    el.cfgExtList.addEventListener('change', e => {
+        if (!e.target.classList.contains('profile-config-ext-checkbox')) return;
+        cfgChecked.set(e.target.dataset.extensionId, e.target.checked);
+        markDirty();
+    });
+    const setAllVisible = checked => {
+        for (const ext of cfgExtensions) cfgChecked.set(ext.id, checked);
+        rerenderConfigList();
+        markDirty();
     };
+    el.selectAllExts.addEventListener('click', () => setAllVisible(true));
+    el.selectNoneExts.addEventListener('click', () => setAllVisible(false));
+
+    // Shortcut recording
+    el.recordBtn.addEventListener('click', () => (recording ? stopRecording() : startRecording()));
+    el.clearShortcut.addEventListener('click', () => { el.cfgShortcut.value = ''; hideShortcutMessage(); markDirty(); });
+    el.cfgShortcut.addEventListener('keydown', handleRecordKeydown);
+    el.cfgShortcut.addEventListener('blur', () => { if (recording) stopRecording(); });
+
+    document.addEventListener('keydown', handleGlobalKeydown);
+    document.addEventListener('keydown', handleListKeydown);
+    window.addEventListener('beforeunload', e => { if (isDirty) { e.preventDefault(); e.returnValue = ''; } });
 }
 
 async function init() {
-    cacheElements();
     initDialogs();
     setupListeners();
-    document.addEventListener('keydown', handleGlobalKeydown);
-    document.addEventListener('keydown', handleListKeydown);
-    window.addEventListener('beforeunload', handleBeforeUnload);
+    setRecording(false);
 
     try {
         await refreshExtensionData();
@@ -1274,14 +789,8 @@ async function init() {
     }
 
     await renderProfileList();
-    updateProfileStats();
     await registerKeyboardShortcuts();
-
-    el.newProfileNameInput?.focus();
+    el.newName.focus();
 }
 
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-} else {
-    init();
-}
+init();

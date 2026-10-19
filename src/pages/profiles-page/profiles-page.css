@@ -11,6 +11,8 @@ html {
   scroll-behavior: smooth;
 }
 
+[hidden] { display: none !important; }
+
 body {
   font-family: var(--font-sans);
   color: var(--color-text-primary);
@@ -313,6 +315,7 @@ input[type="text"]:read-only:focus-visible {
 
 .secondary-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   margin-top: var(--space-3);
   padding-top: var(--space-3);
