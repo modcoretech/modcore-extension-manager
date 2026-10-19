@@ -161,7 +161,7 @@
                                 <span class="flow-step-badge" aria-hidden="true">1</span>
                                 <div class="flow-step-heading">
                                     <h3 class="flow-step-title" id="flow-step-1-title">Basics</h3>
-                                    <p class="flow-step-desc">Give your rule a recognizable name.</p>
+                                    <p class="flow-step-desc">Give your rule a recognizable name and choose whether it's active.</p>
                                 </div>
                             </header>
                             <div class="flow-step-body">
@@ -178,6 +178,17 @@
                                         maxlength="80"
                                     >
                                     <p id="rule-name-error" class="error-message" aria-live="assertive" role="alert"></p>
+                                </div>
+                                <div class="form-group">
+                                    <span class="form-label">Status</span>
+                                    <div style="display:flex; align-items:center; gap: var(--space-3); min-height: 40px;">
+                                        <label class="toggle-switch" aria-label="Toggle rule enabled state">
+                                            <input type="checkbox" id="rule-enabled-toggle" checked>
+                                            <span class="slider"></span>
+                                        </label>
+                                        <span id="rule-enabled-label" aria-live="polite">Enabled</span>
+                                    </div>
+                                    <p class="form-help-text">Disabled rules are saved but won't be triggered automatically.</p>
                                 </div>
                             </div>
                         </section>

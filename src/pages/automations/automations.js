@@ -13,11 +13,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         selectedRuleIds: new Set(),
         currentFilters: { query: '', status: 'all', trigger: 'all', targetType: 'all' },
         isRefreshing: false,
-        ruleElementsCache: new Map(),
         searchDebounceTimer: null,
         activePanelId: null,
         isSubmitting: false,
     };
+
+    let bulkBarHideTimeout = null;
 
     // --- DOM Cache ---
     const DOM = {};
@@ -31,7 +32,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             'bulk-actions-bar', 'selected-rules-count', 'bulk-enable-btn',
             'bulk-disable-btn', 'bulk-delete-btn',
             'add-rule-panel', 'rule-form', 'form-panel-title', 'rule-id-input',
-            'rule-name-input',
+            'rule-name-input', 'rule-enabled-toggle', 'rule-enabled-label',
             'trigger-conditions-container', 'add-trigger-condition-btn', 'trigger-error',
             'actions-container', 'add-action-btn', 'actions-error',
             'rule-name-error', 'back-to-rules-list', 'cancel-rule-form',
@@ -46,9 +47,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // --- Utilities ---
     function sanitizeText(str) {
         if (str == null) return '';
-        const temp = document.createElement('div');
-        temp.textContent = String(str);
-        return temp.textContent;
+        return String(str);
     }
 
     function createElement(tag, className, textContent) {
@@ -60,20 +59,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function createFragment() { return document.createDocumentFragment(); }
 
-    /** Strip any http:// or https:// protocol from a URL for display. */
     function stripProtocol(url) {
         if (!url) return '';
         return String(url).replace(/^https?:\/\//i, '');
     }
 
-    /** Always store URLs with an https:// prefix (empty stays empty). */
     function normalizeUrlForStorage(input) {
         const cleaned = String(input || '').trim().replace(/^https?:\/\//i, '');
         if (!cleaned) return '';
         return URL_PROTOCOL + cleaned;
     }
 
-    /** Summarize an array of day indices into a human-readable string. */
     function summarizeDays(days) {
         if (!Array.isArray(days) || days.length === 0) return 'No days';
         const sorted = [...new Set(days)].sort((a, b) => a - b);
@@ -85,7 +81,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         return sorted.map(d => DAY_LABELS[d] ?? '?').join(', ');
     }
 
-    /** Short one-line summary for a single trigger condition. */
     function summarizeCondition(condition) {
         if (!condition || !condition.type) return 'Unknown condition';
         if (condition.type === 'time') {
@@ -146,8 +141,19 @@ document.addEventListener('DOMContentLoaded', async () => {
                 state.allExtensions = [];
             }
             await loadProfiles();
+
             const data = await chrome.storage.local.get(RULES_STORAGE_KEY);
-            state.allRules = Array.isArray(data?.[RULES_STORAGE_KEY]) ? data[RULES_STORAGE_KEY] : [];
+            const rawRules = Array.isArray(data?.[RULES_STORAGE_KEY]) ? data[RULES_STORAGE_KEY] : [];
+            state.allRules = rawRules
+                .filter(r => r && typeof r === 'object')
+                .map(r => typeof r.enabled === 'boolean' ? r : { ...r, enabled: true });
+
+            // Prune selections for rules that no longer exist.
+            const existing = new Set(state.allRules.map(r => r.id));
+            for (const id of [...state.selectedRuleIds]) {
+                if (!existing.has(id)) state.selectedRuleIds.delete(id);
+            }
+
             applyFiltersAndRender();
             updateBulkActionBarVisibility();
             updateSelectAllCheckboxState();
@@ -174,6 +180,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         return true;
     }
 
+    function ruleMatchesTargetType(rule, targetType) {
+        if (targetType === 'all') return true;
+        const actions = Array.isArray(rule.actions) ? rule.actions : [];
+        if (actions.length === 0) {
+            return (rule.targetType || 'extension') === targetType;
+        }
+        return actions.some(a => a?.targetType === targetType);
+    }
+
     function applyFiltersAndRender() {
         const queryLower = (state.currentFilters.query || '').toLowerCase();
         const filtered = state.allRules.filter(rule => {
@@ -184,57 +199,35 @@ document.addEventListener('DOMContentLoaded', async () => {
                 (state.currentFilters.status === 'enabled' && rule.enabled) ||
                 (state.currentFilters.status === 'disabled' && !rule.enabled);
             const triggerMatch = ruleMatchesTriggerFilter(rule, state.currentFilters.trigger);
-            const targetTypeMatch = state.currentFilters.targetType === 'all' ||
-                getRuleTargetType(rule) === state.currentFilters.targetType;
+            const targetTypeMatch = ruleMatchesTargetType(rule, state.currentFilters.targetType);
             return searchMatch && statusMatch && triggerMatch && targetTypeMatch;
         });
         renderRules(filtered);
     }
 
-    function getRuleTargetType(rule) {
-        if (Array.isArray(rule.actions) && rule.actions.length > 0) return rule.actions[0].targetType;
-        return rule.targetType || 'extension';
-    }
-
     function renderRules(rulesToRender) {
-        const container = DOM['rules-list-container'];
-        const emptyState = DOM['empty-state'];
-        const noResults = DOM['no-results-placeholder'];
+        const container    = DOM['rules-list-container'];
+        const emptyState   = DOM['empty-state'];
+        const noResults    = DOM['no-results-placeholder'];
         const tableWrapper = DOM['table-wrapper'];
         if (!container) return;
 
-        const hasRules = state.allRules.length > 0;
+        const hasRules   = state.allRules.length > 0;
         const hasResults = rulesToRender.length > 0;
 
-        if (emptyState) emptyState.style.display = !hasRules ? 'flex' : 'none';
-        if (tableWrapper) tableWrapper.style.display = hasRules ? 'block' : 'none';
-        if (noResults) noResults.style.display = hasRules && !hasResults ? 'block' : 'none';
-
-        if (!hasRules) {
-            container.textContent = '';
-            state.ruleElementsCache.clear();
-            updateSelectAllCheckboxState();
-            return;
-        }
+        if (emptyState)   emptyState.style.display   = !hasRules ? 'flex'  : 'none';
+        if (tableWrapper) tableWrapper.style.display =  hasRules ? 'block' : 'none';
+        if (noResults)    noResults.style.display    = (hasRules && !hasResults) ? 'block' : 'none';
 
         const fragment = createFragment();
-        const newCache = new Map();
-
-        rulesToRender.forEach(rule => {
-            if (!rule?.id) return;
-            const el = createRuleElement(rule);
-            const existing = state.ruleElementsCache.get(rule.id);
-            if (existing && existing.isConnected) existing.replaceWith(el);
-            else fragment.appendChild(el);
-            newCache.set(rule.id, el);
-        });
-
-        state.ruleElementsCache.forEach((el, id) => {
-            if (!newCache.has(id) && el?.isConnected) el.remove();
-        });
-
-        if (fragment.childNodes.length > 0) container.appendChild(fragment);
-        state.ruleElementsCache = newCache;
+        if (hasRules) {
+            rulesToRender.forEach(rule => {
+                if (!rule?.id) return;
+                fragment.appendChild(createRuleElement(rule));
+            });
+        }
+        container.textContent = '';
+        container.appendChild(fragment);
         updateSelectAllCheckboxState();
     }
 
@@ -243,7 +236,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         tr.dataset.ruleId = rule.id;
         if (state.selectedRuleIds.has(rule.id)) tr.classList.add('selected');
 
-        // Select cell
         const tdSelect = createElement('td', 'col-select');
         const cb = createElement('input', 'rule-select-checkbox');
         cb.type = 'checkbox';
@@ -251,7 +243,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         cb.setAttribute('aria-label', `Select rule "${sanitizeText(rule.name)}"`);
         tdSelect.appendChild(cb);
 
-        // Name cell
         const tdName = createElement('td', 'col-name');
         const nameDiv = createElement('div', 'rule-name-cell');
         const nameText = createElement('span', 'rule-name-text', sanitizeText(rule.name));
@@ -259,28 +250,22 @@ document.addEventListener('DOMContentLoaded', async () => {
         nameDiv.appendChild(nameText);
         tdName.appendChild(nameDiv);
 
-        // Trigger cell
         const tdTrigger = createElement('td', 'col-trigger');
         tdTrigger.appendChild(buildTriggerChips(rule.trigger));
 
-        // Targets cell
         const tdTargets = createElement('td', 'col-targets');
         const targetText = buildTargetsSummary(rule);
         tdTargets.textContent = targetText;
         tdTargets.title = targetText;
 
-        // Status cell
         const tdStatus = createElement('td', 'col-status');
         const statusCell = createElement('div', 'status-cell');
         statusCell.appendChild(createToggleSwitch(rule.id, rule.enabled, rule.name));
         tdStatus.appendChild(statusCell);
 
-        // Actions cell
         const tdActions = createElement('td', 'col-actions');
-        const editBtn = createIconButton('icon-edit', 'edit-rule-btn', `Edit "${sanitizeText(rule.name)}"`);
-        const deleteBtn = createIconButton('icon-trash', 'delete-rule-btn', `Delete "${sanitizeText(rule.name)}"`);
-        tdActions.appendChild(editBtn);
-        tdActions.appendChild(deleteBtn);
+        tdActions.appendChild(createIconButton('icon-edit', 'edit-rule-btn', `Edit "${sanitizeText(rule.name)}"`));
+        tdActions.appendChild(createIconButton('icon-trash', 'delete-rule-btn', `Delete "${sanitizeText(rule.name)}"`));
 
         tr.appendChild(tdSelect);
         tr.appendChild(tdName);
@@ -385,6 +370,39 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
+    // --- Compound-time satisfiability check (frontend) ---
+    function isTimeConditionTrueAt(condition, day, minute) {
+        if (condition.type === 'time') {
+            if (!condition.days?.includes(day)) return false;
+            const [h, m] = (condition.time || '00:00').split(':').map(Number);
+            return minute === h * 60 + m;
+        }
+        if (condition.type === 'time_range') {
+            const [sh, sm] = (condition.startTime || '00:00').split(':').map(Number);
+            const [eh, em] = (condition.endTime || '23:59').split(':').map(Number);
+            const startMin = sh * 60 + sm;
+            const endMin   = eh * 60 + em;
+            if (startMin <= endMin) {
+                return condition.days?.includes(day) && minute >= startMin && minute <= endMin;
+            }
+            const prevDay = (day + 6) % 7;
+            if (minute >= startMin) return !!condition.days?.includes(day);
+            if (minute <= endMin)   return !!condition.days?.includes(prevDay);
+            return false;
+        }
+        return false;
+    }
+
+    function compoundTimeSatisfiable(timeConditions) {
+        if (timeConditions.length === 0) return true;
+        for (let day = 0; day < 7; day++) {
+            for (let m = 0; m < 1440; m++) {
+                if (timeConditions.every(c => isTimeConditionTrueAt(c, day, m))) return true;
+            }
+        }
+        return false;
+    }
+
     // --- Conflict Detection ---
     function findConflictingRules(newRule) {
         if (!newRule.enabled) return [];
@@ -412,23 +430,53 @@ document.addEventListener('DOMContentLoaded', async () => {
     function triggersOverlap(t1, t2) {
         const c1 = t1?.type === 'compound' ? (t1.conditions || []) : (t1 ? [t1] : []);
         const c2 = t2?.type === 'compound' ? (t2.conditions || []) : (t2 ? [t2] : []);
-        for (const a of c1) {
-            for (const b of c2) {
-                if (!a || !b) continue;
-                const bothTime = (a.type === 'time' || a.type === 'time_range') &&
-                                 (b.type === 'time' || b.type === 'time_range');
-                if (bothTime) {
-                    const d1 = a.days || [];
-                    const d2 = b.days || [];
-                    if (d1.some(d => d2.includes(d))) return true;
-                } else if (a.type === 'url' && b.type === 'url') {
-                    const u1 = stripProtocol(a.url).toLowerCase();
-                    const u2 = stripProtocol(b.url).toLowerCase();
-                    if (u1 && u2 && (u1.includes(u2) || u2.includes(u1))) return true;
-                }
-            }
+
+        const times1 = c1.filter(c => c?.type === 'time' || c?.type === 'time_range');
+        const times2 = c2.filter(c => c?.type === 'time' || c?.type === 'time_range');
+        const urls1  = c1.filter(c => c?.type === 'url');
+        const urls2  = c2.filter(c => c?.type === 'url');
+
+        // Both constrain time → require a shared day.
+        if (times1.length > 0 && times2.length > 0) {
+            const days1 = new Set(times1.flatMap(c => c.days || []));
+            const days2 = new Set(times2.flatMap(c => c.days || []));
+            if (![...days1].some(d => days2.has(d))) return false;
         }
-        return false;
+
+        // Both constrain URL → require at least one satisfiable pattern pair.
+        if (urls1.length > 0 && urls2.length > 0) {
+            const ok = urls1.some(u1 => urls2.some(u2 => urlsCouldMatch(u1, u2)));
+            if (!ok) return false;
+        }
+
+        return true;
+    }
+
+    function urlsCouldMatch(u1, u2) {
+        const p1 = stripProtocol(u1.url || '').toLowerCase();
+        const p2 = stripProtocol(u2.url || '').toLowerCase();
+        if (!p1 || !p2) return false;
+
+        const mt1 = u1.matchType || 'contains';
+        const mt2 = u2.matchType || 'contains';
+
+        if (mt1 === 'exact') return matchesPattern(p1, p2, mt2);
+        if (mt2 === 'exact') return matchesPattern(p2, p1, mt1);
+
+        if (mt1 === 'startsWith' && mt2 === 'startsWith') {
+            return p1.startsWith(p2) || p2.startsWith(p1);
+        }
+        // contains+contains / startsWith+contains / contains+startsWith → always satisfiable
+        return true;
+    }
+
+    function matchesPattern(url, pattern, matchType) {
+        if (!url || !pattern) return false;
+        switch (matchType) {
+            case 'exact':      return url === pattern;
+            case 'startsWith': return url.startsWith(pattern);
+            default:           return url.includes(pattern);
+        }
     }
 
     function actionsConflict(a1, a2) {
@@ -483,7 +531,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         // Conditions
         const conditions = collectConditionsFromForm();
         if (conditions.length === 0) {
-            showValidationError(DOM['trigger-error'], 'Add at least one complete trigger condition.');
+            showValidationError(DOM['trigger-error'], 'Add at least one trigger condition.');
             valid = false;
         } else {
             for (const c of conditions) {
@@ -508,21 +556,29 @@ document.addEventListener('DOMContentLoaded', async () => {
                     break;
                 }
             }
+
+            // Compound time satisfiability
+            if (valid) {
+                const timeConds = conditions.filter(c => c.type === 'time' || c.type === 'time_range');
+                if (timeConds.length > 1 && !compoundTimeSatisfiable(timeConds)) {
+                    showValidationError(
+                        DOM['trigger-error'],
+                        'These time conditions can never all be true at the same moment. ' +
+                        'Check that their times and days overlap.'
+                    );
+                    valid = false;
+                }
+            }
         }
 
         // Actions
         const actions = collectActionsFromForm();
         if (actions.length === 0) {
-            showValidationError(DOM['actions-error'], 'Add at least one action with targets selected.');
+            showValidationError(DOM['actions-error'], 'Add at least one action.');
             valid = false;
-        } else {
-            for (const a of actions) {
-                if (!a.targetIds || a.targetIds.length === 0) {
-                    showValidationError(DOM['actions-error'], 'Each action must have at least one target selected.');
-                    valid = false;
-                    break;
-                }
-            }
+        } else if (actions.some(a => !a.targetIds || a.targetIds.length === 0)) {
+            showValidationError(DOM['actions-error'], 'Each action must have at least one target selected.');
+            valid = false;
         }
 
         return valid;
@@ -559,7 +615,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const body = createElement('div', 'condition-body');
 
-        // Type select
         const typeGroup = createElement('div', 'form-group');
         const typeId = `cond-type-${index}-${Math.random().toString(36).slice(2, 7)}`;
         const typeLabel = createElement('label', 'form-label', 'Type');
@@ -575,21 +630,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         typeGroup.appendChild(typeLabel);
         typeGroup.appendChild(typeSelect);
 
-        // Render all field groups once; toggle visibility on type change.
-        // `hidden` is honoured thanks to `[hidden] { display: none !important }`.
         const dynamicArea = createElement('div', 'condition-dynamic-area');
-        const timeFields = buildTimeFields(condition);
+        const timeFields  = buildTimeFields(condition);
         const rangeFields = buildTimeRangeFields(condition);
-        const urlFields = buildUrlFields(condition);
+        const urlFields   = buildUrlFields(condition);
         dynamicArea.appendChild(timeFields);
         dynamicArea.appendChild(rangeFields);
         dynamicArea.appendChild(urlFields);
 
         const updateVisibility = () => {
             const t = typeSelect.value;
-            timeFields.hidden = t !== 'time';
+            timeFields.hidden  = t !== 'time';
             rangeFields.hidden = t !== 'time_range';
-            urlFields.hidden = t !== 'url';
+            urlFields.hidden   = t !== 'url';
         };
         typeSelect.addEventListener('change', updateVisibility);
         updateVisibility();
@@ -605,8 +658,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                 Status.error('A rule needs at least one condition.');
                 return;
             }
+            // Remove the closest AND connector (previous sibling OR next sibling).
             const prev = card.previousElementSibling;
+            const next = card.nextElementSibling;
             if (prev?.classList.contains('and-connector')) prev.remove();
+            else if (next?.classList.contains('and-connector')) next.remove();
             card.remove();
             updateConditionBadges();
         });
@@ -698,7 +754,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         const urlLbl = createElement('label', 'form-label', 'URL');
         urlLbl.htmlFor = urlId;
 
-        // Prefix is a static <span>, never an input. Adjacent input is fully editable.
         const wrapper = createElement('div', 'url-input-wrapper');
         const protocol = createElement('span', 'url-protocol', URL_PROTOCOL);
         protocol.setAttribute('aria-hidden', 'true');
@@ -713,7 +768,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         urlInput.spellcheck = false;
         urlInput.setAttribute('aria-label', 'URL or domain (https:// prefix is applied automatically)');
 
-        // If the user pastes a full URL, strip the protocol so it doesn't double up.
         urlInput.addEventListener('paste', (e) => {
             const pasted = e.clipboardData?.getData('text') || '';
             if (/^https?:\/\//i.test(pasted)) {
@@ -767,7 +821,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     .map(cb => parseInt(cb.value, 10));
             } else if (type === 'time_range') {
                 base.startTime = card.querySelector('.condition-start-time-input')?.value || '';
-                base.endTime = card.querySelector('.condition-end-time-input')?.value || '';
+                base.endTime   = card.querySelector('.condition-end-time-input')?.value || '';
                 base.days = Array.from(card.querySelectorAll('.day-selector input:checked'))
                     .map(cb => parseInt(cb.value, 10));
             } else if (type === 'url') {
@@ -775,11 +829,6 @@ document.addEventListener('DOMContentLoaded', async () => {
                 base.matchType = card.querySelector('.condition-match-type-select')?.value || 'contains';
             }
             return base;
-        }).filter(c => {
-            if (c.type === 'time') return c.time;
-            if (c.type === 'time_range') return c.startTime && c.endTime;
-            if (c.type === 'url') return c.url;
-            return false;
         });
     }
 
@@ -937,7 +986,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const targetIds = Array.from(card.querySelectorAll('.mini-target-selector input:checked'))
                 .map(cb => cb.value);
             return { targetType, type, targetIds };
-        }).filter(a => a.targetIds.length > 0);
+        });
     }
 
     // --- Form Submit ---
@@ -947,8 +996,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         if (!validateForm()) {
             Status.error('Please correct the errors before saving.');
-            const firstInvalid = document.querySelector('.invalid, [aria-invalid="true"]');
-            firstInvalid?.focus();
+            document.querySelector('.invalid, [aria-invalid="true"]')?.focus();
             return;
         }
 
@@ -961,36 +1009,37 @@ document.addEventListener('DOMContentLoaded', async () => {
             const actions = collectActionsFromForm();
 
             const existingId = DOM['rule-id-input']?.value || '';
+            const isEnabled  = DOM['rule-enabled-toggle']?.checked ?? true;
+
             const ruleData = {
-                id: existingId || `rule_${Date.now()}`,
+                id: existingId || `rule_${crypto.randomUUID()}`,
                 name: DOM['rule-name-input']?.value?.trim() || '',
                 trigger,
                 actions,
-                enabled: true,
+                enabled: isEnabled,
             };
-
-            // Preserve disabled state when editing
-            const existing = state.allRules.find(r => r.id === ruleData.id);
-            if (existing && existing.enabled === false) ruleData.enabled = false;
 
             const conflicts = findConflictingRules(ruleData);
             if (conflicts.length > 0) {
                 const names = conflicts.map(r => `"${sanitizeText(r.name)}"`).join(', ');
-                Status.bar(`Cannot save: conflicts with ${names}. Disable conflicting rules first.`);
+                const msg = `Cannot save: conflicts with ${names}. Disable conflicting rules first.`;
+                if (typeof Status.bar === 'function') Status.bar(msg);
+                else Status.error(msg);
                 return;
             }
 
-            let updatedRules;
             const idx = state.allRules.findIndex(r => r.id === ruleData.id);
-            if (idx > -1) {
-                updatedRules = [...state.allRules];
-                updatedRules[idx] = ruleData;
-            } else {
-                updatedRules = [...state.allRules, ruleData];
-            }
+            const updatedRules = idx > -1
+                ? state.allRules.map((r, i) => i === idx ? ruleData : r)
+                : [...state.allRules, ruleData];
 
             await new Promise(resolve => {
-                chrome.runtime.sendMessage({ type: 'SAVE_RULES', payload: updatedRules }, () => resolve());
+                chrome.runtime.sendMessage({ type: 'SAVE_RULES', payload: updatedRules }, () => {
+                    if (chrome.runtime.lastError) {
+                        console.warn('[modcore] SAVE_RULES failed:', chrome.runtime.lastError.message);
+                    }
+                    resolve();
+                });
             });
             await refreshUI();
             Status.toast('Rule saved successfully!');
@@ -1024,23 +1073,31 @@ document.addEventListener('DOMContentLoaded', async () => {
                 refreshUI();
                 Status.toast('Rule deleted.');
             });
-        } else if (e.target.classList.contains('toggle-rule-btn')) {
-            const toggle = e.target;
-            const rule = state.allRules.find(r => r?.id === ruleId);
-            if (!rule) return;
-            rule.enabled = toggle.checked;
-            toggle.setAttribute('aria-checked', String(toggle.checked));
-            const parentLabel = toggle.closest('.toggle-switch');
-            if (parentLabel) {
-                parentLabel.setAttribute('aria-label', `${rule.enabled ? 'Disable' : 'Enable'} rule "${sanitizeText(rule.name)}"`);
-            }
-            chrome.runtime.sendMessage({ type: 'SAVE_RULES', payload: state.allRules }, () => {
-                refreshUI();
-                Status.toast(`Rule "${sanitizeText(rule.name)}" ${rule.enabled ? 'enabled' : 'disabled'}.`);
-            });
         } else if (e.target.classList.contains('rule-select-checkbox')) {
             toggleRuleSelection(ruleId, e.target.checked);
         }
+    }
+
+    async function handleRulesListChange(e) {
+        const toggleInput = e.target.closest('.toggle-rule-btn');
+        if (!toggleInput) return;
+        const row = toggleInput.closest('tr[data-rule-id]');
+        if (!row) return;
+        const ruleId = row.dataset.ruleId;
+        const rule = state.allRules.find(r => r?.id === ruleId);
+        if (!rule) return;
+
+        rule.enabled = toggleInput.checked;
+        toggleInput.setAttribute('aria-checked', String(toggleInput.checked));
+        const parentLabel = toggleInput.closest('.toggle-switch');
+        if (parentLabel) {
+            parentLabel.setAttribute('aria-label',
+                `${rule.enabled ? 'Disable' : 'Enable'} rule "${sanitizeText(rule.name)}"`);
+        }
+        chrome.runtime.sendMessage({ type: 'SAVE_RULES', payload: state.allRules }, () => {
+            refreshUI();
+            Status.toast(`Rule "${sanitizeText(rule.name)}" ${rule.enabled ? 'enabled' : 'disabled'}.`);
+        });
     }
 
     function toggleRuleSelection(ruleId, isChecked) {
@@ -1055,20 +1112,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function updateBulkActionBarVisibility() {
         const count = state.selectedRuleIds.size;
-        const bar = DOM['bulk-actions-bar'];
+        const bar   = DOM['bulk-actions-bar'];
         const countSpan = DOM['selected-rules-count'];
         if (countSpan) countSpan.textContent = `${count} selected`;
         if (!bar) return;
+
+        clearTimeout(bulkBarHideTimeout);
         if (count > 0) {
             bar.style.display = 'block';
             requestAnimationFrame(() => bar.classList.add('active'));
         } else {
             bar.classList.remove('active');
-            const onEnd = () => {
+            bulkBarHideTimeout = setTimeout(() => {
                 if (!bar.classList.contains('active')) bar.style.display = 'none';
-                bar.removeEventListener('transitionend', onEnd);
-            };
-            bar.addEventListener('transitionend', onEnd);
+            }, 320);
         }
     }
 
@@ -1085,18 +1142,25 @@ document.addEventListener('DOMContentLoaded', async () => {
             return;
         }
         cb.disabled = false;
-        const allSel = visibleIds.every(id => state.selectedRuleIds.has(id));
+        const allSel  = visibleIds.every(id => state.selectedRuleIds.has(id));
         const someSel = visibleIds.some(id => state.selectedRuleIds.has(id));
         cb.checked = allSel;
         cb.indeterminate = someSel && !allSel;
     }
 
     function handleSelectAllChange(isChecked) {
-        document.querySelectorAll('#rules-list-container .rule-select-checkbox').forEach(cb => {
-            cb.checked = isChecked;
-            const id = cb.closest('tr')?.dataset.ruleId;
-            if (id) toggleRuleSelection(id, isChecked);
+        document.querySelectorAll('#rules-list-container tr[data-rule-id]').forEach(row => {
+            const cb = row.querySelector('.rule-select-checkbox');
+            if (cb) cb.checked = isChecked;
+            const id = row.dataset.ruleId;
+            if (id) {
+                if (isChecked) state.selectedRuleIds.add(id);
+                else state.selectedRuleIds.delete(id);
+                row.classList.toggle('selected', isChecked);
+            }
         });
+        updateBulkActionBarVisibility();
+        updateSelectAllCheckboxState();
     }
 
     async function bulkDeleteSelected() {
@@ -1161,6 +1225,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 
+    function updateEnabledLabel() {
+        const toggle = DOM['rule-enabled-toggle'];
+        const label  = DOM['rule-enabled-label'];
+        if (toggle && label) label.textContent = toggle.checked ? 'Enabled' : 'Disabled';
+    }
+
     function showRuleForm(ruleToEdit = null) {
         DOM['rule-form']?.reset();
         clearAllValidationErrors();
@@ -1171,9 +1241,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (actionsContainer) actionsContainer.textContent = '';
         if (DOM['rule-id-input']) DOM['rule-id-input'].value = '';
 
+        const toggle = DOM['rule-enabled-toggle'];
+        if (toggle) toggle.checked = ruleToEdit ? ruleToEdit.enabled !== false : true;
+        updateEnabledLabel();
+
         if (ruleToEdit) {
             if (DOM['form-panel-title']) DOM['form-panel-title'].textContent = 'Edit Rule';
-            if (DOM['rule-id-input']) DOM['rule-id-input'].value = ruleToEdit.id || '';
+            if (DOM['rule-id-input'])   DOM['rule-id-input'].value = ruleToEdit.id || '';
             if (DOM['rule-name-input']) DOM['rule-name-input'].value = ruleToEdit.name || '';
 
             let conditions;
@@ -1187,7 +1261,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             renderConditions(conditions);
 
             let actions = ruleToEdit.actions;
-            if (!actions || !Array.isArray(actions) || actions.length === 0) {
+            if (!Array.isArray(actions) || actions.length === 0) {
                 actions = [{ targetType: 'extension', type: 'enable', targetIds: [] }];
             }
             renderActions(actions);
@@ -1215,23 +1289,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     function resetFiltersState() {
-        if (DOM['filter-status-select']) DOM['filter-status-select'].value = 'all';
-        if (DOM['filter-trigger-select']) DOM['filter-trigger-select'].value = 'all';
+        if (DOM['filter-status-select'])      DOM['filter-status-select'].value = 'all';
+        if (DOM['filter-trigger-select'])     DOM['filter-trigger-select'].value = 'all';
         if (DOM['filter-target-type-select']) DOM['filter-target-type-select'].value = 'all';
         state.currentFilters.status = 'all';
         state.currentFilters.trigger = 'all';
         state.currentFilters.targetType = 'all';
     }
 
-    // --- Confirm Dialog (native <dialog>) ---
+    // --- Confirm Dialog ---
     function showConfirmDialog(message) {
         return new Promise(resolve => {
             const dialog = DOM['confirm-dialog'];
-            const msgEl = DOM['confirm-dialog-message'];
+            const msgEl  = DOM['confirm-dialog-message'];
             if (!dialog || typeof dialog.showModal !== 'function') {
                 resolve(window.confirm(message));
                 return;
             }
+            if (dialog.open) dialog.close('');
             if (msgEl) msgEl.textContent = message;
             dialog.returnValue = '';
             const onClose = () => {
@@ -1249,7 +1324,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         );
         if (!focusables.length) return;
         const first = focusables[0];
-        const last = focusables[focusables.length - 1];
+        const last  = focusables[focusables.length - 1];
         if (e.shiftKey && document.activeElement === first) {
             e.preventDefault();
             last.focus();
@@ -1284,21 +1359,24 @@ document.addEventListener('DOMContentLoaded', async () => {
         DOM['rule-form']?.addEventListener('submit', handleFormSubmit);
         DOM['empty-state-add-btn']?.addEventListener('click', () => showRuleForm());
 
-        // Trigger builder — add new condition
+        DOM['rule-enabled-toggle']?.addEventListener('change', updateEnabledLabel);
+
+        // Add condition
         DOM['add-trigger-condition-btn']?.addEventListener('click', () => {
             const container = DOM['trigger-conditions-container'];
             const cards = container?.querySelectorAll('.condition-card');
-            const lastType = cards?.length > 0
+            const hasCards = cards && cards.length > 0;
+            const lastType = hasCards
                 ? cards[cards.length - 1].querySelector('.condition-type-select')?.value
                 : 'time';
-            container?.appendChild(createAndConnector());
+            if (hasCards) container.appendChild(createAndConnector());
             container?.appendChild(createConditionCard({ type: lastType }, cards?.length || 0));
             updateConditionBadges();
             const newCard = container?.querySelector('.condition-card:last-child');
             newCard?.querySelector('.condition-type-select')?.focus();
         });
 
-        // Action builder — add new action
+        // Add action
         DOM['add-action-btn']?.addEventListener('click', () => {
             const container = DOM['actions-container'];
             const cards = container?.querySelectorAll('.action-card');
@@ -1325,8 +1403,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         DOM['filter-sheet-overlay']?.addEventListener('click', closeFilterSheet);
 
         DOM['apply-filters-btn']?.addEventListener('click', () => {
-            state.currentFilters.status = DOM['filter-status-select']?.value || 'all';
-            state.currentFilters.trigger = DOM['filter-trigger-select']?.value || 'all';
+            state.currentFilters.status     = DOM['filter-status-select']?.value      || 'all';
+            state.currentFilters.trigger    = DOM['filter-trigger-select']?.value     || 'all';
             state.currentFilters.targetType = DOM['filter-target-type-select']?.value || 'all';
             applyFiltersAndRender();
             closeFilterSheet();
@@ -1346,12 +1424,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         // Bulk actions
         DOM['select-all-rules']?.addEventListener('change', e => handleSelectAllChange(e.target.checked));
-        DOM['bulk-enable-btn']?.addEventListener('click', () => bulkToggleSelected(true));
+        DOM['bulk-enable-btn']?.addEventListener('click',  () => bulkToggleSelected(true));
         DOM['bulk-disable-btn']?.addEventListener('click', () => bulkToggleSelected(false));
-        DOM['bulk-delete-btn']?.addEventListener('click', bulkDeleteSelected);
+        DOM['bulk-delete-btn']?.addEventListener('click',  bulkDeleteSelected);
 
-        // List delegation
-        DOM['rules-list-container']?.addEventListener('click', handleRulesListClick);
+        // List interactions
+        DOM['rules-list-container']?.addEventListener('click',  handleRulesListClick);
+        DOM['rules-list-container']?.addEventListener('change', handleRulesListChange);
 
         // Global keyboard shortcuts
         document.addEventListener('keydown', e => {
@@ -1364,6 +1443,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 DOM['rule-search-input']?.focus();
             } else if ((e.ctrlKey || e.metaKey) && e.key === 'n' && !isTypingInInput()) {
                 e.preventDefault();
+                if (DOM['filter-side-sheet']?.classList.contains('active')) closeFilterSheet();
                 showRuleForm();
             } else if ((e.ctrlKey || e.metaKey) && e.key === 's' && state.activePanelId === 'add-rule-panel') {
                 e.preventDefault();

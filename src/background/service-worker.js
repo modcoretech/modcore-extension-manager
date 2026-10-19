@@ -20,6 +20,8 @@ import {
 import {
     RULES_STORAGE_KEY,
     getUrlRulesCache,
+    getUrlConditionFromRule,
+    matchUrl,
     updateAlarmsAndCache,
     executeRuleAction,
     handleRuleAlarm,
@@ -163,8 +165,10 @@ chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
     if (!rules?.length) return;
 
     for (const rule of rules) {
-        if (rule.enabled && rule.trigger?.url && tab.url.includes(rule.trigger.url)) {
-            executeRuleAction(rule);
+        if (!rule.enabled) continue;
+        const urlCondition = getUrlConditionFromRule(rule);
+        if (urlCondition && matchUrl(tab.url, urlCondition.url, urlCondition.matchType)) {
+            executeRuleAction(rule, { tabUrl: tab.url });
         }
     }
 });
