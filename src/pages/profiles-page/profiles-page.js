@@ -100,6 +100,7 @@ let isDirty         = false;
 let filterText      = '';
 let recording       = false;
 let focusedIndex    = -1;
+let previousShortcutValue = '';
 
 // ─── Accessibility helpers ───────────────────────────────────────────────────
 
@@ -192,7 +193,6 @@ function initDialogs() {
 async function refreshExtensionData() {
     const all = (await chromeCall(chrome.management.getAll.bind(chrome.management))) || [];
 
-    // modcore must never be able to disable itself.
     allExtensions = all.filter(ext => ext.id !== SELF_EXT_ID);
     extensionMap.clear();
     for (const ext of allExtensions) {
@@ -215,8 +215,8 @@ async function refreshExtensionData() {
 
 function updateStats(profiles) {
     const list = Object.values(profiles);
-    el.statTotal.textContent = list.length;
-    el.statShortcuts.textContent = list.filter(p => p.shortcut).length;
+    el.statTotal.textContent = String(list.length);
+    el.statShortcuts.textContent = String(list.filter(p => p.shortcut).length);
 }
 
 function buildProfileRow(profile, index) {
@@ -265,7 +265,8 @@ function buildProfileRow(profile, index) {
     for (const b of buttons) {
         const btn = h('button', `button-small ${b.cls}`, b.text);
         btn.type = 'button';
-        btn.title = btn.ariaLabel = b.title;
+        btn.title = b.title;
+        btn.setAttribute('aria-label', b.title);
         btn.dataset.action = b.action;
         btn.dataset.profileid = id;
         if (b.icon) btn.prepend(icon(b.icon));
@@ -368,10 +369,9 @@ function handleListClick(event) {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// PROFILE CRUD (thin wrappers over the shared data layer)
+// PROFILE CRUD
 // ═════════════════════════════════════════════════════════════════════════════
 
-/** Trims and validates a profile name; returns the clean name or null (after reporting). */
 async function validateName(raw, excludeId = null) {
     const name = sanitizeText(raw).trim();
     const fail = msg => { Status.error(msg); return null; };
@@ -625,17 +625,24 @@ function setRecording(on) {
 const stopRecording = () => setRecording(false);
 
 function startRecording() {
+    previousShortcutValue = el.cfgShortcut.value;
     el.cfgShortcut.value = '';
     setRecording(true);
     el.cfgShortcut.focus();
     showShortcutMessage('Press a combination like Ctrl+Shift+P. Press Esc to cancel.', 'info');
 }
 
+function cancelRecording() {
+    el.cfgShortcut.value = previousShortcutValue;
+    stopRecording();
+    hideShortcutMessage();
+}
+
 async function handleRecordKeydown(event) {
     if (!recording) return;
     event.preventDefault();
 
-    if (event.key === 'Escape') { stopRecording(); hideShortcutMessage(); return; }
+    if (event.key === 'Escape') { cancelRecording(); return; }
     if (['Control', 'Alt', 'Shift', 'Meta', 'Tab', 'CapsLock', 'OS'].includes(event.key)) return;
 
     const error = !event.ctrlKey && !event.altKey ? 'Shortcut must include Ctrl or Alt.'
@@ -742,8 +749,24 @@ function setupListeners() {
     el.bulkDelete.addEventListener('click', () => deleteWithConfirm([...selectedIds]));
 
     el.search.addEventListener('input', debounce(e => { filterText = e.target.value.trim(); renderProfileList(); }, 150));
-    const clearSearch = () => { filterText = ''; el.search.value = ''; renderProfileList(); el.search.focus(); };
-    el.clearSearch.addEventListener('click', clearSearch);
+    const clearSearch = () => {
+        filterText = '';
+        el.search.value = '';
+        renderProfileList();
+        el.search.focus();
+    };
+    // Use mousedown + preventDefault so clicking the button never blurs the input
+    // before the click event fires (which previously hid the button mid-click).
+    const clearSearchPress = e => {
+        if (e.button !== 0 && e.pointerType !== 'touch') return;
+        e.preventDefault();
+        clearSearch();
+    };
+    el.clearSearch.addEventListener('mousedown', clearSearchPress);
+    el.clearSearch.addEventListener('touchstart', clearSearchPress, { passive: false });
+    el.clearSearch.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); clearSearch(); }
+    });
     el.clearSearchAlt.addEventListener('click', clearSearch);
 
     // Config view
@@ -766,10 +789,10 @@ function setupListeners() {
     el.selectNoneExts.addEventListener('click', () => setAllVisible(false));
 
     // Shortcut recording
-    el.recordBtn.addEventListener('click', () => (recording ? stopRecording() : startRecording()));
+    el.recordBtn.addEventListener('click', () => (recording ? cancelRecording() : startRecording()));
     el.clearShortcut.addEventListener('click', () => { el.cfgShortcut.value = ''; hideShortcutMessage(); markDirty(); });
     el.cfgShortcut.addEventListener('keydown', handleRecordKeydown);
-    el.cfgShortcut.addEventListener('blur', () => { if (recording) stopRecording(); });
+    el.cfgShortcut.addEventListener('blur', () => { if (recording) cancelRecording(); });
 
     document.addEventListener('keydown', handleGlobalKeydown);
     document.addEventListener('keydown', handleListKeydown);

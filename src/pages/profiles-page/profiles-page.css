@@ -260,10 +260,19 @@ input[type="text"]:read-only:focus-visible {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
+  background-color: var(--color-surface);
+  border-color: transparent;
   transition: opacity var(--transition-fast), visibility var(--transition-fast);
 }
-.search-input-wrap input:not(:placeholder-shown) + .search-clear-btn,
-.search-input-wrap input:focus + .search-clear-btn {
+.search-clear-btn:hover:not(:disabled) {
+  background-color: var(--color-secondary-hover);
+}
+
+/* The clear button must stay clickable while the pointer is over the wrapper,
+   so it does not disappear between mousedown and click when the input blurs. */
+.search-input-wrap:focus-within .search-clear-btn,
+.search-input-wrap:hover .search-clear-btn,
+.search-input-wrap input:not(:placeholder-shown) + .search-clear-btn {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
