@@ -15,9 +15,6 @@
         monospace;
 
     /* Scale */
-    --text-display-md:  38px;
-    --text-display-sm:  30px;
-    --text-headline-lg: 26px;
     --text-headline-md: 22px;
     --text-headline-sm: 18px;
     --text-title-lg:    17px;
@@ -27,7 +24,6 @@
     --text-body-md:     13px;
     --text-body-sm:     12px;
     --text-label-lg:    12px;
-    --text-label-md:    11px;
     --text-label-sm:    10px;
 
     /* Line heights */
@@ -55,7 +51,6 @@
     --space-8:  32px;
     --space-10: 40px;
     --space-12: 48px;
-    --space-16: 64px;
 
     --container-padding: var(--space-5);
     --sidebar-width: 280px;
@@ -71,7 +66,6 @@
     --radius-md:   12px;
     --radius-lg:   16px;
     --radius-xl:   20px;
-    --radius-2xl:  24px; /* standard */
     --radius-full: 9999px;
 }
 
@@ -97,7 +91,6 @@
 :root {
     --shadow-sm: none;
     --shadow-md: none;
-    --shadow-lg: none;
 }
 
 
