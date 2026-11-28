@@ -1,48 +1,29 @@
-/**
- * profiles.js – modcore Profile Data Layer (shared)
- *
- * All previously exported names and signatures are unchanged.
- * Additions: createProfile, updateProfile, deleteProfile, deleteProfiles,
- * duplicateProfile, setProfileOrder, isProfileNameTaken.
- */
-
-'use strict';
+import { setEnabledWithCause, newSessionId } from '../background/timeline-manager.js';
 
 const PROFILES_STORAGE_KEY = 'em_profiles';
 const MODIFIER_ORDER = ['Ctrl', 'Alt', 'Shift'];
 
 export const currentShortcuts = new Map();
 
-// Resolved lazily so modcore-status.js can load after this module.
 const fallbackStatus = {
-    error:   msg => console.error('[modcore]', msg),
+    error: msg => console.error('[modcore]', msg),
     success: msg => console.log('[modcore]', msg),
-    info:    msg => console.info('[modcore]', msg)
+    info: msg => console.info('[modcore]', msg),
 };
 const status = () => ({ ...fallbackStatus, ...(globalThis.Status ?? {}) });
 
 const isPlainObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const byName = (a, b) => (a || '').localeCompare(b || '', undefined, { sensitivity: 'base' });
 
-/** chrome.management.setEnabled that works with callbacks and promises. */
-const setEnabled = (id, enabled) => new Promise((resolve, reject) =>
-    chrome.management.setEnabled(id, enabled, () =>
-        chrome.runtime.lastError ? reject(new Error(chrome.runtime.lastError.message)) : resolve()));
-
-// ─── Storage lock (serialises read-modify-write cycles) ─────────────────────
-
 let lockChain = Promise.resolve();
 
 function runInStorageLock(task) {
     const run = lockChain.then(task);
-    // Keep the chain alive after a failure; callers still get a safe result.
     lockChain = run.catch(() => {});
     return run.catch(err => {
         console.error('[modcore] Storage task failed:', err);
     });
 }
-
-// ─── Core data layer ────────────────────────────────────────────────────────
 
 function sanitizeProfile(id, p) {
     p.id = String(id);
@@ -78,8 +59,8 @@ export async function saveProfileStore(store) {
         await chrome.storage.local.set({
             [PROFILES_STORAGE_KEY]: {
                 profiles: store.profiles || {},
-                order: Array.isArray(store.order) ? store.order : []
-            }
+                order: Array.isArray(store.order) ? store.order : [],
+            },
         });
     } catch (e) {
         console.error('saveProfileStore error:', e);
@@ -120,8 +101,6 @@ export async function cleanupOrphanedProfileEntries(validExtensionIds) {
         if (changed) await saveProfileStore(store);
     });
 }
-
-// ─── Profile CRUD (new) ─────────────────────────────────────────────────────
 
 export function createProfile(name, extensionStates = {}, shortcut = null) {
     return runInStorageLock(async () => {
@@ -184,12 +163,13 @@ export function duplicateProfile(profileId) {
         const src = store.profiles[profileId];
         if (!src) return null;
         const id = generateProfileId();
-        // Shortcuts must stay unique, so the copy starts without one.
         const taken = new Set(Object.values(store.profiles).map(p => p.name.toLowerCase()));
-        let name = `${src.name} (Copy)`, n = 1;
+        let name = `${src.name} (Copy)`;
+        let n = 1;
         while (taken.has(name.toLowerCase())) name = `${src.name} (Copy ${++n})`;
+        // Shortcuts must stay unique, so the copy starts without one.
         store.profiles[id] = sanitizeProfile(id, {
-            name, extensionStates: { ...src.extensionStates }, shortcut: null
+            name, extensionStates: { ...src.extensionStates }, shortcut: null,
         });
         const at = store.order.indexOf(profileId);
         store.order.splice(at >= 0 ? at + 1 : store.order.length, 0, id);
@@ -206,9 +186,11 @@ export function setProfileOrder(ids) {
     });
 }
 
-// ─── Profile application ────────────────────────────────────────────────────
-
-export async function applyProfile(profileId, extensionMap) {
+/**
+ * Applies a profile. `cause` tags the resulting Timeline events; it defaults to a manual
+ * profile application (pass `trigger: 'Keyboard shortcut'` etc. to be more specific).
+ */
+export async function applyProfile(profileId, extensionMap, cause = null) {
     try {
         if (typeof extensionMap?.get !== 'function') throw new Error('Invalid extensionMap');
 
@@ -225,16 +207,23 @@ export async function applyProfile(profileId, extensionMap) {
             return { ok: true, changed: 0, errors: 0, noChange: 0, skipped: 0 };
         }
 
+        const applyCause = cause ?? {
+            source: 'profile',
+            name: profile.name,
+            trigger: 'Applied manually',
+            sessionId: newSessionId(),
+        };
         const selfId = chrome.runtime.id;
         const counts = { changed: 0, errors: 0, noChange: 0, skipped: 0 };
 
         await Promise.all(entries.map(async ([extId, shouldEnable]) => {
             const cur = extensionMap.get(extId);
             if (extId === selfId || !cur || !cur.mayDisable) { counts.skipped++; return; }
-            if (cur.enabled === Boolean(shouldEnable)) { counts.noChange++; return; }
+            const enable = Boolean(shouldEnable);
+            if (cur.enabled === enable) { counts.noChange++; return; }
             try {
-                await setEnabled(extId, Boolean(shouldEnable));
-                cur.enabled = Boolean(shouldEnable);
+                await setEnabledWithCause(extId, enable, applyCause);
+                cur.enabled = enable;
                 counts.changed++;
             } catch (err) {
                 counts.errors++;
@@ -256,8 +245,6 @@ export async function applyProfile(profileId, extensionMap) {
         return { ok: false };
     }
 }
-
-// ─── Shortcuts ──────────────────────────────────────────────────────────────
 
 export function normalizeShortcut(shortcut) {
     if (!shortcut || typeof shortcut !== 'string') return null;
@@ -305,8 +292,6 @@ export async function registerKeyboardShortcuts() {
         if (normalized) currentShortcuts.set(normalized, id);
     }
 }
-
-// ─── Bulk modifications ─────────────────────────────────────────────────────
 
 export function assignExtensionsToProfile(extensionIds, profileId, enabled = true) {
     if (!extensionIds?.size || !profileId) return;

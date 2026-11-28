@@ -1,390 +1,271 @@
-/**
- * @file automations-manager.js
- * modcore Extension Manager - Automation rules background logic.
- */
+import { setEnabledWithCause, newSessionId } from './timeline-manager.js';
+import { getProfileById } from '../shared/profiles.js';
 
-'use strict';
+export const RULES_STORAGE_KEY = 'rules';
+export const RULE_STATS_KEY = 'rule_stats';
+export const URL_PROTOCOL = 'https://';
+export const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-export const RULES_STORAGE_KEY    = 'rules';
-export const PROFILES_STORAGE_KEY = 'em_profiles';
+export const stripProtocol = (url) => String(url ?? '').replace(/^https?:\/\//i, '');
 
-let urlRulesCache = [];
+export const isTimeCondition = (c) => c?.type === 'time' || c?.type === 'time_range';
 
-/** Returns cached rules that have a URL condition (used by the tab watcher). */
-export function getUrlRulesCache() {
-    return urlRulesCache;
+export function getConditions(trigger) {
+    if (!trigger) return [];
+    const list = trigger.type === 'compound' ? trigger.conditions : [trigger];
+    return Array.isArray(list) ? list.filter(Boolean) : [];
 }
 
-/** Extracts the URL condition from a rule (simple or compound). */
-export function getUrlConditionFromRule(rule) {
-    if (!rule?.trigger) return null;
-    if (rule.trigger.type === 'url') return rule.trigger;
-    if (rule.trigger.type === 'compound') {
-        return (rule.trigger.conditions || []).find(c => c?.type === 'url') || null;
-    }
-    return null;
-}
+export const getTimeConditions = (rule) => getConditions(rule?.trigger).filter(isTimeCondition);
+
+export const getUrlCondition = (rule) =>
+    getConditions(rule?.trigger).find(c => c.type === 'url') ?? null;
 
 /** Case-insensitive, protocol-agnostic URL matcher. */
 export function matchUrl(tabUrl, pattern, matchType = 'contains') {
-    if (!tabUrl || !pattern) return false;
-    const url = String(tabUrl).toLowerCase().replace(/^https?:\/\//i, '');
-    const pat = String(pattern).toLowerCase().replace(/^https?:\/\//i, '');
-    if (!pat) return false;
-
-    switch (matchType) {
-        case 'exact':      return url === pat;
-        case 'startsWith': return url.startsWith(pat);
-        case 'contains':
-        default:           return url.includes(pat);
-    }
+    const url = stripProtocol(tabUrl).toLowerCase();
+    const pat = stripProtocol(pattern).toLowerCase();
+    if (!url || !pat) return false;
+    if (matchType === 'exact') return url === pat;
+    if (matchType === 'startsWith') return url.startsWith(pat);
+    return url.includes(pat);
 }
 
-/* ------------------------------------------------------------------ */
-/* Trigger evaluation                                                  */
-/* ------------------------------------------------------------------ */
+const toMinutes = (value, fallback) => {
+    const [h, m] = (value || fallback).split(':').map(Number);
+    return h * 60 + m;
+};
 
-async function evaluateTrigger(trigger, context = {}) {
-    if (!trigger) return false;
-    if (trigger.type === 'compound') {
-        if (!trigger.conditions || trigger.conditions.length === 0) return false;
-        const results = await Promise.all(
-            trigger.conditions.map(c => evaluateSingleCondition(c, context))
-        );
-        return trigger.operator === 'and' ? results.every(Boolean) : results.some(Boolean);
-    }
-    return evaluateSingleCondition(trigger, context);
-}
-
-async function evaluateSingleCondition(condition, context = {}) {
-    if (!condition) return false;
-
-    switch (condition.type) {
-        case 'time': {
-            const now = new Date();
-            const [h, m] = (condition.time || '00:00').split(':').map(Number);
-            const days = condition.days || [];
-            return days.includes(now.getDay()) &&
-                   now.getHours() === h &&
-                   now.getMinutes() === m;
-        }
-        case 'time_range': {
-            const now = new Date();
-            const [sh, sm] = (condition.startTime || '00:00').split(':').map(Number);
-            const [eh, em] = (condition.endTime || '23:59').split(':').map(Number);
-            const days = condition.days || [];
-            const nowMin   = now.getHours() * 60 + now.getMinutes();
-            const startMin = sh * 60 + sm;
-            const endMin   = eh * 60 + em;
-
-            if (startMin <= endMin) {
-                return days.includes(now.getDay()) && nowMin >= startMin && nowMin <= endMin;
-            }
-            // Overnight range (e.g. 22:00 → 02:00):
-            //  • evening part (> startMin) → today must be selected
-            //  • morning part (< endMin)   → yesterday must be selected
-            const todayOk     = days.includes(now.getDay());
-            const yesterdayOk = days.includes((now.getDay() + 6) % 7);
-            return (nowMin >= startMin && todayOk) || (nowMin <= endMin && yesterdayOk);
-        }
-        case 'url': {
-            // Tab watcher supplies tabUrl so we don't rely on the focused tab.
-            if (context.tabUrl) {
-                return matchUrl(context.tabUrl, condition.url, condition.matchType);
-            }
-            try {
-                const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-                const activeTab = tabs[0];
-                if (!activeTab?.url) return false;
-                return matchUrl(activeTab.url, condition.url, condition.matchType);
-            } catch {
-                return false;
-            }
-        }
-        default:
-            return false;
-    }
-}
-
-/* ------------------------------------------------------------------ */
-/* Time scheduling                                                     */
-/* ------------------------------------------------------------------ */
-
-const MINUTES_PER_DAY = 24 * 60;
-
-function conditionIsTrueAt(condition, day, minute) {
+/** Whether a time condition is true at `minute` (0-1439) of weekday `day` (0 = Sunday). Handles overnight ranges. */
+export function conditionActiveAt(condition, day, minute) {
+    const days = condition.days || [];
     if (condition.type === 'time') {
-        if (!condition.days?.includes(day)) return false;
-        const [h, m] = (condition.time || '00:00').split(':').map(Number);
-        return minute === h * 60 + m;
+        return days.includes(day) && minute === toMinutes(condition.time, '00:00');
     }
     if (condition.type === 'time_range') {
-        const [sh, sm] = (condition.startTime || '00:00').split(':').map(Number);
-        const [eh, em] = (condition.endTime || '23:59').split(':').map(Number);
-        const startMin = sh * 60 + sm;
-        const endMin   = eh * 60 + em;
-
-        if (startMin <= endMin) {
-            return condition.days?.includes(day) && minute >= startMin && minute <= endMin;
-        }
-        const prevDay = (day + 6) % 7;
-        if (minute >= startMin) return !!condition.days?.includes(day);
-        if (minute <= endMin)   return !!condition.days?.includes(prevDay);
-        return false;
+        const start = toMinutes(condition.startTime, '00:00');
+        const end = toMinutes(condition.endTime, '23:59');
+        if (start <= end) return days.includes(day) && minute >= start && minute <= end;
+        if (minute >= start) return days.includes(day);
+        if (minute <= end) return days.includes((day + 6) % 7);
     }
     return false;
 }
 
-function isTriggerTrueAt(timeConditions, day, minute) {
-    return timeConditions.every(c => conditionIsTrueAt(c, day, minute));
-}
-
-function getFeasibleIntervalsForDay(condition, day) {
-    if (condition.type === 'time') {
-        if (!condition.days?.includes(day)) return [];
-        const [h, m] = (condition.time || '00:00').split(':').map(Number);
-        return [[h * 60 + m, h * 60 + m]];
-    }
-    if (condition.type === 'time_range') {
-        const [sh, sm] = (condition.startTime || '00:00').split(':').map(Number);
-        const [eh, em] = (condition.endTime || '23:59').split(':').map(Number);
-        const startMin = sh * 60 + sm;
-        const endMin   = eh * 60 + em;
-
-        if (startMin <= endMin) {
-            return condition.days?.includes(day) ? [[startMin, endMin]] : [];
+export function timeConditionsSatisfiable(conditions) {
+    if (!conditions.length) return true;
+    for (let day = 0; day < 7; day++) {
+        for (let minute = 0; minute < 1440; minute++) {
+            if (conditions.every(c => conditionActiveAt(c, day, minute))) return true;
         }
-        const prevDay = (day + 6) % 7;
-        const out = [];
-        if (condition.days?.includes(day))     out.push([startMin, MINUTES_PER_DAY - 1]);
-        if (condition.days?.includes(prevDay)) out.push([0, endMin]);
-        return out;
     }
-    return [];
+    return false;
 }
 
-function intersectIntervalLists(lists) {
-    if (lists.length === 0) return [];
-    let result = lists[0];
-    for (let i = 1; i < lists.length; i++) {
-        const next = [];
-        for (const [s1, e1] of result) {
-            for (const [s2, e2] of lists[i]) {
-                const s = Math.max(s1, s2);
-                const e = Math.min(e1, e2);
-                if (s <= e) next.push([s, e]);
+export function summarizeDays(days) {
+    const sorted = [...new Set(Array.isArray(days) ? days : [])].sort((a, b) => a - b);
+    if (!sorted.length) return 'no days';
+    if (sorted.length === 7) return 'every day';
+    if (sorted.length === 5 && sorted.every(d => d >= 1 && d <= 5)) return 'weekdays';
+    if (sorted.length === 2 && sorted[0] === 0 && sorted[1] === 6) return 'weekends';
+    return sorted.map(d => DAY_LABELS[d] ?? '?').join(', ');
+}
+
+export function describeCondition(condition) {
+    switch (condition?.type) {
+        case 'time':
+            return `Time (${condition.time || '--:--'}, ${summarizeDays(condition.days)})`;
+        case 'time_range':
+            return `Time range (${condition.startTime || '--:--'}–${condition.endTime || '--:--'}, ${summarizeDays(condition.days)})`;
+        case 'url': {
+            const pattern = stripProtocol(condition.url) || '…';
+            if (condition.matchType === 'exact') return `URL match (exactly ${pattern})`;
+            if (condition.matchType === 'startsWith') return `URL match (starts with ${pattern})`;
+            return `URL match (${pattern})`;
+        }
+        default:
+            return 'Unknown condition';
+    }
+}
+
+export const describeTrigger = (trigger) =>
+    getConditions(trigger).map(describeCondition).join(' AND ');
+
+const ALARM_PREFIX = 'rule_';
+const MINUTES_PER_DAY = 1440;
+const SEARCH_WINDOW_MINUTES = 8 * MINUTES_PER_DAY;
+const LOG = '[modcore Automations]';
+
+let urlRulesCache = [];
+let statsQueue = Promise.resolve();
+
+export const getUrlRulesCache = () => urlRulesCache;
+
+const minuteOf = (date) => date.getHours() * 60 + date.getMinutes();
+
+async function readRules() {
+    const stored = (await chrome.storage.local.get(RULES_STORAGE_KEY))[RULES_STORAGE_KEY];
+    return Array.isArray(stored) ? stored.filter(r => r && typeof r === 'object') : [];
+}
+
+async function conditionHolds(condition, context) {
+    if (condition.type === 'url') {
+        let url = context.tabUrl;
+        if (!url) {
+            try {
+                const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+                url = tab?.url;
+            } catch {
+                return false;
             }
         }
-        result = next;
-        if (result.length === 0) return [];
+        return matchUrl(url, condition.url, condition.matchType);
     }
-    return result;
+    const at = context.at ?? new Date();
+    return conditionActiveAt(condition, at.getDay(), minuteOf(at));
 }
 
-/** Next minute where the compound time trigger switches false → true. */
-function findNextTransition(timeConditions, now) {
-    const startDay = now.getDay();
-    const startMin = now.getHours() * 60 + now.getMinutes();
+async function triggerHolds(rule, context) {
+    const conditions = getConditions(rule.trigger);
+    if (!conditions.length) return false;
+    const results = await Promise.all(conditions.map(c => conditionHolds(c, context)));
+    return rule.trigger.operator === 'or' ? results.some(Boolean) : results.every(Boolean);
+}
 
-    let day      = startDay;
-    let minute   = startMin;
-    let offset   = 0;
-    let prevState = isTriggerTrueAt(timeConditions, day, minute);
+function nextFireTime(conditions, now) {
+    const activeAt = (day, minute) => conditions.every(c => conditionActiveAt(c, day, minute));
+    let day = now.getDay();
+    let minute = minuteOf(now);
+    let dayOffset = 0;
+    let previous = activeAt(day, minute);
 
-    for (let i = 0; i < 8 * MINUTES_PER_DAY; i++) {
-        minute++;
-        if (minute >= MINUTES_PER_DAY) {
+    for (let i = 0; i < SEARCH_WINDOW_MINUTES; i++) {
+        if (++minute >= MINUTES_PER_DAY) {
             minute = 0;
             day = (day + 1) % 7;
-            offset++;
+            dayOffset++;
         }
-        const state = isTriggerTrueAt(timeConditions, day, minute);
-        if (!prevState && state) {
-            const fireDate = new Date(now);
-            fireDate.setDate(fireDate.getDate() + offset);
-            fireDate.setHours(Math.floor(minute / 60), minute % 60, 0, 0);
-            return fireDate;
+        const current = activeAt(day, minute);
+        if (!previous && current) {
+            const fire = new Date(now);
+            fire.setDate(fire.getDate() + dayOffset);
+            fire.setHours(Math.floor(minute / 60), minute % 60, 0, 0);
+            return fire;
         }
-        prevState = state;
+        previous = current;
     }
     return null;
-}
-
-/** Fallback for 24/7-style rules where no false → true transition exists. */
-function findNextIntervalStart(timeConditions, now) {
-    const startDay = now.getDay();
-    const startMin = now.getHours() * 60 + now.getMinutes();
-
-    for (let offset = 0; offset < 8; offset++) {
-        const day = (startDay + offset) % 7;
-        const lists = timeConditions.map(c => getFeasibleIntervalsForDay(c, day));
-        if (lists.some(l => l.length === 0)) continue;
-
-        const intersected = intersectIntervalLists(lists);
-        for (const [start] of intersected) {
-            if (offset === 0 && start <= startMin) continue;
-            const fireDate = new Date(now);
-            fireDate.setDate(fireDate.getDate() + offset);
-            fireDate.setHours(Math.floor(start / 60), start % 60, 0, 0);
-            return fireDate;
-        }
-    }
-    return null;
-}
-
-function computeNextFireTime(timeConditions, now) {
-    return findNextTransition(timeConditions, now)
-        || findNextIntervalStart(timeConditions, now);
-}
-
-function getTimeConditions(rule) {
-    const trigger = rule?.trigger;
-    if (!trigger) return [];
-    if (trigger.type === 'compound') {
-        return (trigger.conditions || []).filter(
-            c => c?.type === 'time' || c?.type === 'time_range'
-        );
-    }
-    if (trigger.type === 'time' || trigger.type === 'time_range') return [trigger];
-    return [];
 }
 
 function scheduleNextTimeRule(rule) {
     if (!rule?.enabled) return;
-    const timeConditions = getTimeConditions(rule);
-    if (timeConditions.length === 0) return;
-
-    const nextFire = computeNextFireTime(timeConditions, new Date());
-    if (nextFire) {
-        chrome.alarms.create(`rule_${rule.id}`, { when: nextFire.getTime() });
-    }
+    const conditions = getTimeConditions(rule);
+    if (!conditions.length) return;
+    const fire = nextFireTime(conditions, new Date());
+    if (fire) chrome.alarms.create(ALARM_PREFIX + rule.id, { when: fire.getTime() });
 }
-
-/* ------------------------------------------------------------------ */
-/* Cache + alarm orchestration                                         */
-/* ------------------------------------------------------------------ */
 
 export async function updateAlarmsAndCache() {
     try {
-        const stored = await chrome.storage.local.get(RULES_STORAGE_KEY);
-        const rawRules = Array.isArray(stored[RULES_STORAGE_KEY])
-            ? stored[RULES_STORAGE_KEY]
-            : [];
-
-        // Migrate legacy rules that lack a boolean `enabled` field.
-        let needsMigration = false;
-        const rules = rawRules
-            .filter(r => r && typeof r === 'object')
-            .map(r => {
-                if (typeof r.enabled !== 'boolean') {
-                    needsMigration = true;
-                    return { ...r, enabled: true };
-                }
-                return r;
-            });
-        if (needsMigration) {
+        const stored = await readRules();
+        const rules = stored.map(r => (typeof r.enabled === 'boolean' ? r : { ...r, enabled: true }));
+        if (rules.some((r, i) => r !== stored[i])) {
             await chrome.storage.local.set({ [RULES_STORAGE_KEY]: rules });
         }
 
-        urlRulesCache = rules.filter(r =>
-            r?.enabled && !!getUrlConditionFromRule(r)
-        );
+        urlRulesCache = rules.filter(r => r.enabled && getUrlCondition(r));
 
-        const allAlarms = await chrome.alarms.getAll();
+        const alarms = await chrome.alarms.getAll();
         await Promise.all(
-            allAlarms
-                .filter(a => a.name.startsWith('rule_'))
-                .map(a => chrome.alarms.clear(a.name))
+            alarms.filter(a => a.name.startsWith(ALARM_PREFIX)).map(a => chrome.alarms.clear(a.name))
         );
 
-        const timeRules = rules.filter(r => r?.enabled && getTimeConditions(r).length > 0);
-        for (const rule of timeRules) scheduleNextTimeRule(rule);
+        const timeRules = rules.filter(r => r.enabled && getTimeConditions(r).length);
+        timeRules.forEach(scheduleNextTimeRule);
 
-        console.log(
-            `[modcore Automations] Alarms updated. ${urlRulesCache.length} URL rule(s), ` +
-            `${timeRules.length} time rule(s).`
-        );
+        await pruneStats(new Set(rules.map(r => r.id)));
+        console.log(`${LOG} ${urlRulesCache.length} URL rule(s), ${timeRules.length} time rule(s).`);
     } catch (err) {
-        console.error('[modcore Automations] Error in updateAlarmsAndCache:', err);
+        console.error(`${LOG} updateAlarmsAndCache failed:`, err);
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* Action execution                                                    */
-/* ------------------------------------------------------------------ */
+function updateStats(mutate) {
+    statsQueue = statsQueue.then(async () => {
+        const stats = (await chrome.storage.local.get(RULE_STATS_KEY))[RULE_STATS_KEY] ?? {};
+        mutate(stats);
+        await chrome.storage.local.set({ [RULE_STATS_KEY]: stats });
+    }).catch(err => console.warn(`${LOG} stats update failed:`, err));
+    return statsQueue;
+}
 
-async function executeSingleAction(action, selfId) {
+const pruneStats = (validIds) => updateStats(stats => {
+    for (const id of Object.keys(stats)) if (!validIds.has(id)) delete stats[id];
+});
+
+const recordRun = (ruleId) => updateStats(stats => {
+    stats[ruleId] = { runs: (stats[ruleId]?.runs ?? 0) + 1, lastRun: Date.now() };
+});
+
+async function executeAction(action, baseCause) {
     if (!action?.targetIds?.length) return;
+    const selfId = chrome.runtime.id;
     try {
         if (action.targetType === 'extension') {
             const enable = action.type === 'enable';
-            const targets = enable
-                ? action.targetIds
-                : action.targetIds.filter(id => id !== selfId);
-            if (targets.length > 0) {
-                await Promise.allSettled(
-                    targets.map(id => chrome.management.setEnabled(id, enable))
-                );
-            }
+            await Promise.allSettled(
+                action.targetIds
+                    .filter(id => id !== selfId)
+                    .map(id => setEnabledWithCause(id, enable, baseCause))
+            );
         } else if (action.targetType === 'profile') {
-            const profileId = action.targetIds?.[0];
-            if (!profileId) return;
-            const stored = await chrome.storage.local.get(PROFILES_STORAGE_KEY);
-            const raw = stored[PROFILES_STORAGE_KEY];
-            let profile = null;
-            if (raw) {
-                if (raw.profiles && typeof raw.profiles === 'object') {
-                    profile = raw.profiles[profileId];
-                }
-                if (!profile) profile = raw[profileId];
-            }
-            if (profile?.extensionStates && typeof profile.extensionStates === 'object') {
-                await Promise.allSettled(
-                    Object.entries(profile.extensionStates).map(([id, state]) => {
-                        if (!state && id === selfId) return Promise.resolve();
-                        return chrome.management.setEnabled(id, !!state);
-                    })
-                );
-            }
+            const profile = await getProfileById(action.targetIds[0]);
+            if (!profile) return;
+            const cause = { ...baseCause, detail: `Applied profile "${profile.name}"` };
+            await Promise.allSettled(
+                Object.entries(profile.extensionStates)
+                    .filter(([id]) => id !== selfId)
+                    .map(([id, state]) => setEnabledWithCause(id, Boolean(state), cause))
+            );
         }
     } catch (err) {
-        console.error('[modcore Automations] Action execution error:', err);
+        console.error(`${LOG} Action failed:`, err);
     }
 }
 
+/** Runs a rule's actions if its trigger holds (or unconditionally with `context.force`). */
 export async function executeRuleAction(rule, context = {}) {
-    if (!rule) return;
+    if (!rule) return false;
+    if (!context.force && !(await triggerHolds(rule, context))) return false;
 
-    const needsRecheck = rule.trigger?.type === 'compound' || rule.trigger?.conditions;
-    if (needsRecheck) {
-        const shouldRun = await evaluateTrigger(rule.trigger, context);
-        if (!shouldRun) {
-            console.log(`[modcore Automations] Rule "${rule.name}" skipped: compound conditions not met.`);
-            return;
-        }
+    console.log(`${LOG} Executing rule: "${rule.name}"`);
+    const cause = {
+        source: 'automation',
+        name: rule.name,
+        trigger: context.force ? 'Run manually' : describeTrigger(rule.trigger),
+        sessionId: newSessionId(),
+    };
+    for (const action of Array.isArray(rule.actions) ? rule.actions : []) {
+        await executeAction(action, cause);
     }
-
-    console.log(`[modcore Automations] Executing rule: "${rule.name}"`);
-    const selfId = chrome.runtime.id;
-    const actions = Array.isArray(rule.actions) ? rule.actions : [];
-    for (const action of actions) {
-        if (!action) continue;
-        await executeSingleAction(action, selfId);
-    }
+    await recordRun(rule.id);
+    return true;
 }
 
-export async function handleRuleAlarm(alarmName) {
-    if (!alarmName?.startsWith('rule_')) return;
-    try {
-        const stored = await chrome.storage.local.get(RULES_STORAGE_KEY);
-        const rules = stored[RULES_STORAGE_KEY] ?? [];
-        const rule = rules.find(r => r && `rule_${r.id}` === alarmName);
+export async function runRuleNow(ruleId) {
+    const rule = (await readRules()).find(r => r.id === ruleId);
+    if (!rule) throw new Error('Rule not found.');
+    return executeRuleAction(rule, { force: true });
+}
 
-        if (rule?.enabled) {
-            await executeRuleAction(rule);
-            scheduleNextTimeRule(rule);
-        }
+export async function handleRuleAlarm(alarm) {
+    if (!alarm?.name?.startsWith(ALARM_PREFIX)) return;
+    try {
+        const rule = (await readRules()).find(r => ALARM_PREFIX + r.id === alarm.name);
+        if (!rule?.enabled) return;
+        await executeRuleAction(rule, { at: new Date(alarm.scheduledTime) });
+        scheduleNextTimeRule(rule);
     } catch (err) {
-        console.error('[modcore Automations] Error in handleRuleAlarm:', err);
+        console.error(`${LOG} handleRuleAlarm failed:`, err);
     }
 }

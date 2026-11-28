@@ -1,49 +1,52 @@
-/**
- * timeline.js - modcore Timeline
- */
 (() => {
     'use strict';
 
-    /* ---------------------------------------------------------------------- */
-    /*  Config                                                                */
-    /* ---------------------------------------------------------------------- */
-    const SEARCH_DEBOUNCE_MS  = 200;
-    const SAVE_DEBOUNCE_MS    = 400;
+    const SEARCH_DEBOUNCE_MS = 200;
+    const SAVE_DEBOUNCE_MS = 400;
     const REFRESH_DEBOUNCE_MS = 150;
-    const DETAIL_RECENT_ROWS  = 6;
-    const HISTORY_KEY         = 'timeline_activity'; // must match timeline-manager.js
-    const DAY_MS              = 864e5;
+    const DETAIL_RECENT_ROWS = 6;
+    const HISTORY_KEY = 'timeline_activity';
+    const DAY_MS = 864e5;
 
     const TYPE_LABELS = {
-        installed:           'Installed',
-        uninstalled:         'Uninstalled',
-        updated:             'Updated',
+        installed: 'Installed',
+        uninstalled: 'Uninstalled',
+        updated: 'Updated',
         permissions_updated: 'Permissions updated',
-        enabled:             'Enabled',
-        disabled:            'Disabled',
+        enabled: 'Enabled',
+        disabled: 'Disabled',
     };
     const EVENT_TYPES = Object.keys(TYPE_LABELS);
 
-    /** Settings <-> DOM. Min/max for numbers come from the input's own attributes. */
+    const CAUSE_LABELS = {
+        user: 'You',
+        automation: 'Automation',
+        profile: 'Profile',
+        system: 'System',
+        unknown: 'Unknown (older records)',
+    };
+    const CAUSE_SOURCES = Object.keys(CAUSE_LABELS);
+    const CAUSE_ICONS = { automation: 'rules', profile: 'profiles', system: 'settings', user: 'current', unknown: 'current' };
+    const SESSION_MODES = ['desc', 'asc'];
+
     const SETTING_FIELDS = [
         { key: 'trackingEnabled', id: 'tracking-enabled-toggle', prop: 'checked' },
-        { key: 'sortOrder',       id: 'sort-order-select',       prop: 'value' },
-        { key: 'logsPerPage',     id: 'logs-per-page-input',     prop: 'value', int: true },
-        { key: 'recordLimit',     id: 'record-limit-input',      prop: 'value', int: true },
-        { key: 'pruneDays',       id: 'prune-days-input',        prop: 'value', int: true },
+        { key: 'groupSessions', id: 'group-sessions-toggle', prop: 'checked' },
+        { key: 'sortOrder', id: 'sort-order-select', prop: 'value' },
+        { key: 'logsPerPage', id: 'logs-per-page-input', prop: 'value', int: true },
+        { key: 'recordLimit', id: 'record-limit-input', prop: 'value', int: true },
+        { key: 'pruneDays', id: 'prune-days-input', prop: 'value', int: true },
     ];
 
     const DEFAULT_SETTINGS = {
         trackingEnabled: false,
-        sortOrder:       'desc',
-        logsPerPage:     25,
-        pruneDays:       90,
-        recordLimit:     1000,
+        groupSessions: true,
+        sortOrder: 'desc',
+        logsPerPage: 25,
+        pruneDays: 90,
+        recordLimit: 1000,
     };
 
-    /* ---------------------------------------------------------------------- */
-    /*  Helpers                                                               */
-    /* ---------------------------------------------------------------------- */
     const $ = (id) => document.getElementById(id);
 
     const el = (tag, className, text) => {
@@ -53,9 +56,15 @@
         return node;
     };
 
+    const iconEl = (name, className = '') => {
+        const node = el('span', `icon icon-${name} ${className}`.trim());
+        node.setAttribute('aria-hidden', 'true');
+        return node;
+    };
+
     const debounce = (fn, wait) => {
-        let t;
-        return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), wait); };
+        let timer;
+        return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), wait); };
     };
 
     const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
@@ -64,29 +73,28 @@
     const fmtTime = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
     const fmtFull = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'medium' });
     const fmtDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
-    const fmtDay  = new Intl.DateTimeFormat(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+    const fmtDay = new Intl.DateTimeFormat(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
     const collator = new Intl.Collator(undefined, { sensitivity: 'base' });
 
     const startOfDay = (ts) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); };
 
     const notify = (() => {
-        const s = window.Status;
-        const make = (level) => (msg, detail) => (s?.[level] ? s[level](msg, detail) : console[level === 'error' ? 'error' : 'log'](msg));
+        const status = window.Status;
+        const make = (level) => (msg) => (status?.[level] ? status[level](msg) : console[level === 'error' ? 'error' : 'log'](msg));
         return { info: make('info'), success: make('success'), error: make('error') };
     })();
 
-    /** Sends a message to the background and throws if it reports an error. */
     const send = async (type, payload) => {
         const res = await chrome.runtime.sendMessage({ type, payload });
         if (res?.status === 'error') throw new Error(res.message);
         return res;
     };
 
-    /** Appends `text` to `node`, wrapping case-insensitive matches of `term` in <mark>. */
     const appendHighlighted = (node, text, term) => {
         if (!term) { node.append(text); return; }
         const lower = text.toLowerCase();
-        let i = 0, j;
+        let i = 0;
+        let j;
         while ((j = lower.indexOf(term, i)) !== -1) {
             if (j > i) node.append(text.slice(i, j));
             node.append(el('mark', null, text.slice(j, j + term.length)));
@@ -95,56 +103,90 @@
         if (i < text.length) node.append(text.slice(i));
     };
 
-    /* ---------------------------------------------------------------------- */
-    /*  State                                                                 */
-    /* ---------------------------------------------------------------------- */
-    let records   = [];
-    let filtered  = [];
-    let installed = new Map(); // extensionId -> { enabled, iconUrl }
-    let settings  = { ...DEFAULT_SETTINGS };
+    let records = [];
+    let filtered = [];
+    let entries = [];
+    let installed = new Map();
+    let settings = { ...DEFAULT_SETTINGS };
     let loadFailed = false;
 
-    const newFilters = () => ({ search: '', types: new Set(EVENT_TYPES), start: null, end: null });
+    const newFilters = () => ({
+        search: '',
+        types: new Set(EVENT_TYPES),
+        causes: new Set(CAUSE_SOURCES),
+        start: null,
+        end: null,
+    });
     let filters = newFilters();
 
     let page = 1;
     let pages = 1;
 
-    const byId = new Map();       // recordId -> record (for click delegation)
-    const haystacks = new WeakMap(); // record -> lowercase search text
+    const byId = new Map();
+    const haystacks = new WeakMap();
+    const expandedSessions = new Set();
     let detailRecord = null;
 
     const dom = {
-        navButtons:      document.querySelectorAll('.sidebar-button[data-panel-target]'),
-        panels:          document.querySelectorAll('.content-panel'),
-        search:          $('search-input'),
-        filterCount:     $('filter-count'),
-        typeFilters:     $('event-type-filters'),
-        startDate:       $('start-date-input'),
-        endDate:         $('end-date-input'),
-        notice:          $('tracking-off-notice'),
-        list:            $('history-list'),
-        empty:           $('empty-state'),
-        emptyTitle:      $('empty-title'),
-        emptyHint:       $('empty-hint'),
-        emptyClear:      $('empty-clear-btn'),
-        pagination:      $('pagination-controls'),
-        prev:            $('prev-page-btn'),
-        next:            $('next-page-btn'),
-        pageInfo:        $('page-info'),
-        saved:           $('settings-saved-indicator'),
-        pruneDays:       $('prune-days-input'),
-        sidePanel:       $('side-panel'),
-        sidePanelTitle:  $('side-panel-title'),
-        filtersView:     $('filters-view'),
-        detailsView:     $('details-view'),
-        detailBody:      $('detail-content'),
+        navButtons: document.querySelectorAll('.sidebar-button[data-panel-target]'),
+        panels: document.querySelectorAll('.content-panel'),
+        search: $('search-input'),
+        filterCount: $('filter-count'),
+        typeFilters: $('event-type-filters'),
+        causeFilters: $('cause-filters'),
+        startDate: $('start-date-input'),
+        endDate: $('end-date-input'),
+        notice: $('tracking-off-notice'),
+        list: $('history-list'),
+        empty: $('empty-state'),
+        emptyTitle: $('empty-title'),
+        emptyHint: $('empty-hint'),
+        emptyClear: $('empty-clear-btn'),
+        pagination: $('pagination-controls'),
+        prev: $('prev-page-btn'),
+        next: $('next-page-btn'),
+        pageInfo: $('page-info'),
+        saved: $('settings-saved-indicator'),
+        pruneDays: $('prune-days-input'),
+        sidePanel: $('side-panel'),
+        sidePanelTitle: $('side-panel-title'),
+        filtersView: $('filters-view'),
+        detailsView: $('details-view'),
+        detailBody: $('detail-content'),
     };
     const actionButtons = ['prune-now-btn', 'prune-inactive-btn', 'clear-all-btn', 'reset-defaults-btn'].map($);
 
-    /* ---------------------------------------------------------------------- */
-    /*  Data loading                                                          */
-    /* ---------------------------------------------------------------------- */
+    /* Causes */
+
+    const causeSource = (r) => r.cause?.source ?? 'unknown';
+
+    const causeText = (cause) => {
+        if (!cause) return '';
+        const name = cause.name ? ` "${cause.name}"` : '';
+        switch (cause.source) {
+            case 'automation': return `Automation${name}`;
+            case 'profile': return `Profile${name}`;
+            case 'system': return 'System';
+            default: return 'You';
+        }
+    };
+
+    const causeLine = (r) => {
+        if (!r.cause) return '';
+        const parts = [`Cause: ${causeText(r.cause)}`];
+        if (r.cause.trigger) parts.push(`Trigger: ${r.cause.trigger}`);
+        return parts.join(' · ');
+    };
+
+    const sessionTitle = (cause) => {
+        const name = cause.name || 'Unnamed';
+        if (cause.source === 'automation') return `Automation triggered: ${name}`;
+        if (cause.source === 'profile') return `Profile applied: ${name}`;
+        return 'Grouped changes';
+    };
+
+    /* Data loading */
+
     const pickIcon = (icons) => {
         if (!icons?.length) return null;
         const sorted = [...icons].sort((a, b) => a.size - b.size);
@@ -168,8 +210,7 @@
 
     const loadSettings = async () => {
         try {
-            const res = await send('GET_HISTORY_SETTINGS');
-            settings = { ...DEFAULT_SETTINGS, ...res.settings };
+            settings = { ...DEFAULT_SETTINGS, ...(await send('GET_HISTORY_SETTINGS')).settings };
         } catch (e) {
             console.error('Error loading settings:', e);
             notify.error('Failed to load settings.');
@@ -179,8 +220,7 @@
 
     const loadHistory = async () => {
         try {
-            const res = await send('GET_EXTENSION_HISTORY');
-            records = cleanRecords(res.history);
+            records = cleanRecords((await send('GET_EXTENSION_HISTORY')).history);
             loadFailed = false;
         } catch (e) {
             console.error('Error loading history:', e);
@@ -190,42 +230,72 @@
         }
     };
 
-    /* ---------------------------------------------------------------------- */
-    /*  Filtering, sorting, pagination                                        */
-    /* ---------------------------------------------------------------------- */
+    /* Filtering, sessions, pagination */
+
     const haystack = (r) => {
         let h = haystacks.get(r);
         if (h === undefined) {
-            h = `${r.extensionName || ''}\n${r.extensionId}\n${r.details || ''}\n${typeLabel(r.eventType)}`.toLowerCase();
+            h = [r.extensionName, r.extensionId, r.details, typeLabel(r.eventType), causeLine(r)]
+                .filter(Boolean).join('\n').toLowerCase();
             haystacks.set(r, h);
         }
         return h;
     };
 
     const matches = (r) => {
-        if (!filters.types.has(r.eventType)) return false;
+        if (!filters.types.has(r.eventType) || !filters.causes.has(causeSource(r))) return false;
         if (filters.start !== null && r.timestamp < filters.start) return false;
-        if (filters.end   !== null && r.timestamp > filters.end)   return false;
+        if (filters.end !== null && r.timestamp > filters.end) return false;
         return !filters.search || haystack(r).includes(filters.search);
     };
 
     const nameOf = (r) => r.extensionName || 'Unknown';
     const COMPARATORS = {
-        desc:  (a, b) => b.timestamp - a.timestamp,
-        asc:   (a, b) => a.timestamp - b.timestamp,
+        desc: (a, b) => b.timestamp - a.timestamp,
+        asc: (a, b) => a.timestamp - b.timestamp,
         group: (a, b) => collator.compare(nameOf(a), nameOf(b))
-                      || (a.extensionId < b.extensionId ? -1 : a.extensionId > b.extensionId ? 1 : 0)
-                      || b.timestamp - a.timestamp,
-        type:  (a, b) => EVENT_TYPES.indexOf(a.eventType) - EVENT_TYPES.indexOf(b.eventType)
-                      || b.timestamp - a.timestamp,
+            || (a.extensionId < b.extensionId ? -1 : a.extensionId > b.extensionId ? 1 : 0)
+            || b.timestamp - a.timestamp,
+        type: (a, b) => EVENT_TYPES.indexOf(a.eventType) - EVENT_TYPES.indexOf(b.eventType)
+            || b.timestamp - a.timestamp,
+    };
+
+    /** Collapses records sharing a session id into one entry (only in time-ordered views). */
+    const buildEntries = (list) => {
+        if (!settings.groupSessions || !SESSION_MODES.includes(settings.sortOrder)) {
+            return list.map(record => ({ record, timestamp: record.timestamp }));
+        }
+        const sessions = new Map();
+        for (const r of list) {
+            const sid = r.cause?.sessionId;
+            if (!sid) continue;
+            if (!sessions.has(sid)) sessions.set(sid, []);
+            sessions.get(sid).push(r);
+        }
+        const result = [];
+        const emitted = new Set();
+        for (const r of list) {
+            const sid = r.cause?.sessionId;
+            const group = sid && sessions.get(sid);
+            if (!group || group.length < 2) {
+                result.push({ record: r, timestamp: r.timestamp });
+            } else if (!emitted.has(sid)) {
+                emitted.add(sid);
+                result.push({ sessionId: sid, records: group, cause: r.cause, timestamp: r.timestamp });
+            }
+        }
+        return result;
     };
 
     const activeFilterCount = () =>
-        (filters.types.size !== EVENT_TYPES.length ? 1 : 0) + (filters.start !== null || filters.end !== null ? 1 : 0);
+        (filters.types.size !== EVENT_TYPES.length ? 1 : 0)
+        + (filters.causes.size !== CAUSE_SOURCES.length ? 1 : 0)
+        + (filters.start !== null || filters.end !== null ? 1 : 0);
 
     const applyFilters = (keepPage = false) => {
         filtered = records.filter(matches).sort(COMPARATORS[settings.sortOrder] ?? COMPARATORS.desc);
-        pages = Math.max(1, Math.ceil(filtered.length / settings.logsPerPage));
+        entries = buildEntries(filtered);
+        pages = Math.max(1, Math.ceil(entries.length / settings.logsPerPage));
         page = keepPage ? Math.min(page, pages) : 1;
 
         const n = activeFilterCount();
@@ -243,10 +313,8 @@
         window.scrollTo({ top: 0 });
     };
 
-    /* ---------------------------------------------------------------------- */
-    /*  List rendering                                                        */
-    /* ---------------------------------------------------------------------- */
-    /** Icon (or letter fallback). The box is separate from the badge so a late image error can't remove the badge. */
+    /* List rendering */
+
     const buildIcon = (record, wrapClass) => {
         const wrap = el('span', wrapClass);
         const box = el('span', 'icon-box');
@@ -282,11 +350,17 @@
         appendHighlighted(title, nameOf(r), filters.search);
         title.append(el('span', 'history-item-version', `v${r.extensionVersion || 'N/A'}`));
 
-        const details = el('span', 'history-item-details');
-        appendHighlighted(details, typeLabel(r.eventType) + (r.details ? ` — ${r.details}` : ''), filters.search);
+        const summary = el('span', 'history-item-line');
+        appendHighlighted(summary, typeLabel(r.eventType) + (r.details ? ` — ${r.details}` : ''), filters.search);
 
         const main = el('span', 'history-item-main');
-        main.append(title, details);
+        main.append(title, summary);
+        const cause = causeLine(r);
+        if (cause) {
+            const line = el('span', 'history-item-line');
+            appendHighlighted(line, cause, filters.search);
+            main.append(line);
+        }
 
         const time = el('time', 'history-item-time', fmtTime.format(r.timestamp));
         time.dateTime = new Date(r.timestamp).toISOString();
@@ -296,6 +370,53 @@
         li.append(btn);
         return li;
     };
+
+    const sessionSummary = (recordsInSession) => {
+        const extensions = new Set(recordsInSession.map(r => r.extensionId)).size;
+        const counts = new Map();
+        for (const r of recordsInSession) counts.set(r.eventType, (counts.get(r.eventType) ?? 0) + 1);
+        const breakdown = EVENT_TYPES
+            .filter(t => counts.has(t))
+            .map(t => `${counts.get(t)} ${typeLabel(t).toLowerCase()}`)
+            .join(', ');
+        return `${plural(extensions, 'extension')} changed: ${breakdown}`;
+    };
+
+    const buildSession = (entry) => {
+        const open = expandedSessions.has(entry.sessionId);
+        const li = el('li');
+        const wrap = el('div', 'session');
+
+        const header = el('button', 'session-header');
+        header.type = 'button';
+        header.dataset.sessionId = entry.sessionId;
+        header.setAttribute('aria-expanded', String(open));
+
+        const badge = el('span', 'session-icon');
+        badge.append(iconEl(CAUSE_ICONS[entry.cause.source] ?? 'current'));
+
+        const main = el('span', 'history-item-main');
+        const title = el('span', 'history-item-title');
+        appendHighlighted(title, sessionTitle(entry.cause), filters.search);
+        main.append(title, el('span', 'history-item-line', sessionSummary(entry.records)));
+        if (entry.cause.trigger) main.append(el('span', 'history-item-line', `Trigger: ${entry.cause.trigger}`));
+
+        const time = el('time', 'history-item-time', fmtTime.format(entry.timestamp));
+        time.dateTime = new Date(entry.timestamp).toISOString();
+        time.title = fmtFull.format(entry.timestamp);
+
+        header.append(badge, main, time, iconEl('arrow-down', 'session-chevron'));
+
+        const items = el('ul', 'session-items');
+        items.hidden = !open;
+        [...entry.records].sort(COMPARATORS.group).forEach(r => items.append(buildItem(r)));
+
+        wrap.append(header, items);
+        li.append(wrap);
+        return li;
+    };
+
+    const buildEntry = (entry) => (entry.sessionId ? buildSession(entry) : buildItem(entry.record));
 
     const showEmptyState = () => {
         const filteredOut = records.length > 0;
@@ -320,7 +441,7 @@
         byId.clear();
         dom.notice.hidden = settings.trackingEnabled;
 
-        if (filtered.length === 0) {
+        if (entries.length === 0) {
             showEmptyState();
             dom.pagination.hidden = true;
             return;
@@ -329,34 +450,36 @@
 
         const mode = settings.sortOrder;
         const today = startOfDay(Date.now());
-        const y = new Date(today); y.setDate(y.getDate() - 1);
+        const y = new Date(today);
+        y.setDate(y.getDate() - 1);
         const yesterday = y.getTime();
 
-        const keyOf = mode === 'group' ? (r) => r.extensionId
-                    : mode === 'type'  ? (r) => r.eventType
-                    : (r) => startOfDay(r.timestamp);
-        const labelOf = mode === 'group' ? nameOf
-                      : mode === 'type'  ? (r) => typeLabel(r.eventType)
-                      : (r) => {
-                            const s = startOfDay(r.timestamp);
-                            return s === today ? 'Today' : s === yesterday ? 'Yesterday' : fmtDay.format(r.timestamp);
-                        };
+        const keyOf = mode === 'group' ? (e) => e.record.extensionId
+            : mode === 'type' ? (e) => e.record.eventType
+                : (e) => startOfDay(e.timestamp);
+        const labelOf = mode === 'group' ? (e) => nameOf(e.record)
+            : mode === 'type' ? (e) => typeLabel(e.record.eventType)
+                : (e) => {
+                    const s = startOfDay(e.timestamp);
+                    return s === today ? 'Today' : s === yesterday ? 'Yesterday' : fmtDay.format(e.timestamp);
+                };
 
         const start = (page - 1) * settings.logsPerPage;
         const frag = document.createDocumentFragment();
-        let lastKey, items;
+        let lastKey;
+        let items;
 
-        for (const r of filtered.slice(start, start + settings.logsPerPage)) {
-            const key = keyOf(r);
+        for (const entry of entries.slice(start, start + settings.logsPerPage)) {
+            const key = keyOf(entry);
             if (key !== lastKey) {
                 const section = el('section', 'history-group');
-                section.append(el('h3', 'history-group-title', labelOf(r)));
+                section.append(el('h3', 'history-group-title', labelOf(entry)));
                 items = el('ul', 'history-items');
                 section.append(items);
                 frag.append(section);
                 lastKey = key;
             }
-            items.append(buildItem(r));
+            items.append(buildEntry(entry));
         }
         dom.list.append(frag);
 
@@ -366,9 +489,8 @@
         dom.pageInfo.textContent = `Page ${page} of ${pages}`;
     };
 
-    /* ---------------------------------------------------------------------- */
-    /*  Side panel (filters + event details)                                  */
-    /* ---------------------------------------------------------------------- */
+    /* Side panel */
+
     const openSidePanel = (view) => {
         const showFilters = view === 'filters';
         dom.filtersView.hidden = !showFilters;
@@ -381,9 +503,8 @@
         if (dom.sidePanel.open) dom.sidePanel.close();
     };
 
-    /* ---------------------------------------------------------------------- */
-    /*  Detail view                                                           */
-    /* ---------------------------------------------------------------------- */
+    /* Detail view */
+
     const detailRow = (label, value) => {
         const row = el('div', 'detail-row');
         row.append(el('span', 'detail-label', label));
@@ -394,7 +515,6 @@
         return row;
     };
 
-    /** Builds a titled group of label/value rows. Falsy entries are skipped. */
     const detailSection = (title, rows) => {
         const section = el('section', 'detail-section');
         section.append(el('h5', 'detail-section-title', title));
@@ -404,12 +524,24 @@
         return section;
     };
 
+    const causeRows = (r) => {
+        const cause = r.cause;
+        if (!cause) return [detailRow('Source', 'Not recorded (older event)')];
+        return [
+            detailRow('Source', CAUSE_LABELS[cause.source] ?? cause.source),
+            cause.name ? detailRow('Name', cause.name) : null,
+            cause.trigger ? detailRow('Trigger', cause.trigger) : null,
+            cause.detail ? detailRow('Action', cause.detail) : null,
+        ];
+    };
+
     const openDetail = (r) => {
         detailRecord = r;
         const ext = installed.get(r.extensionId);
 
         const mine = records.filter(x => x.extensionId === r.extensionId);
-        let first = Infinity, last = -Infinity;
+        let first = Infinity;
+        let last = -Infinity;
         for (const x of mine) { first = Math.min(first, x.timestamp); last = Math.max(last, x.timestamp); }
         const recent = mine.slice().sort(COMPARATORS.desc).slice(0, DETAIL_RECENT_ROWS);
 
@@ -418,7 +550,6 @@
 
         const frag = document.createDocumentFragment();
 
-        // Identity
         const header = el('div', 'detail-header');
         const identity = el('div', 'detail-identity');
         identity.append(
@@ -429,14 +560,14 @@
         header.append(buildIcon(r, 'item-icon'), identity);
         frag.append(header);
 
-        // Event
         frag.append(detailSection('Event', [
             detailRow('Type', typeLabel(r.eventType)),
             detailRow('When', fmtFull.format(r.timestamp)),
             r.details ? detailRow('Details', el('p', 'detail-text', r.details)) : null,
         ]));
 
-        // Extension
+        frag.append(detailSection('Cause', causeRows(r)));
+
         frag.append(detailSection('Extension', [
             detailRow('ID', el('code', 'detail-code', r.extensionId)),
             detailRow('Total events', String(mine.length)),
@@ -444,7 +575,6 @@
             detailRow('Last seen', fmtDate.format(last)),
         ]));
 
-        // Recent activity
         if (recent.length) {
             const section = el('section', 'detail-section');
             section.append(el('h5', 'detail-section-title', 'Recent activity'));
@@ -454,6 +584,8 @@
                 const left = el('div', 'detail-recent-event');
                 left.append(el('strong', null, typeLabel(x.eventType)));
                 if (x.details) left.append(el('span', 'detail-recent-details', x.details));
+                const cause = causeLine(x);
+                if (cause) left.append(el('span', 'detail-recent-details', cause));
 
                 const time = el('time', 'detail-recent-time', fmtFull.format(x.timestamp));
                 time.dateTime = new Date(x.timestamp).toISOString();
@@ -487,38 +619,38 @@
         }
     };
 
-    /* ---------------------------------------------------------------------- */
-    /*  Filters                                                               */
-    /* ---------------------------------------------------------------------- */
-    const buildTypeFilters = () => {
+    /* Filters */
+
+    const buildCheckboxes = (container, values, labelFor) => {
         const frag = document.createDocumentFragment();
-        for (const type of EVENT_TYPES) {
+        for (const value of values) {
             const label = el('label', 'checkbox-row');
             const input = el('input');
             input.type = 'checkbox';
-            input.value = type;
+            input.value = value;
             input.checked = true;
-            label.append(input, el('span', null, typeLabel(type)));
+            label.append(input, el('span', null, labelFor(value)));
             frag.append(label);
         }
-        dom.typeFilters.replaceChildren(frag);
+        container.replaceChildren(frag);
     };
 
-    const setTypeCheckboxes = (types) => {
-        for (const input of dom.typeFilters.querySelectorAll('input')) input.checked = types.has(input.value);
+    const setChecked = (container, values) => {
+        for (const input of container.querySelectorAll('input')) input.checked = values.has(input.value);
     };
 
-    const readTypeFilters = () => {
-        filters.types = new Set([...dom.typeFilters.querySelectorAll('input:checked')].map(i => i.value));
-        applyFilters();
-    };
+    const readChecked = (container) =>
+        new Set([...container.querySelectorAll('input:checked')].map(i => i.value));
+
+    const readTypeFilters = () => { filters.types = readChecked(dom.typeFilters); applyFilters(); };
+    const readCauseFilters = () => { filters.causes = readChecked(dom.causeFilters); applyFilters(); };
 
     const readDateFilters = () => {
-        const s = dom.startDate.value, e = dom.endDate.value;
-        // Parsed as local time so the range matches what the user sees in the list.
+        const s = dom.startDate.value;
+        const e = dom.endDate.value;
         filters.start = s ? new Date(`${s}T00:00:00`).getTime() : null;
-        filters.end   = e ? new Date(`${e}T23:59:59.999`).getTime() : null;
-        dom.endDate.min = s;   // native validation keeps the range valid
+        filters.end = e ? new Date(`${e}T23:59:59.999`).getTime() : null;
+        dom.endDate.min = s;
         dom.startDate.max = e;
         applyFilters();
     };
@@ -528,13 +660,13 @@
         dom.search.value = '';
         dom.startDate.value = dom.endDate.value = '';
         dom.startDate.max = dom.endDate.min = '';
-        setTypeCheckboxes(filters.types);
+        setChecked(dom.typeFilters, filters.types);
+        setChecked(dom.causeFilters, filters.causes);
         applyFilters();
     };
 
-    /* ---------------------------------------------------------------------- */
-    /*  Settings                                                              */
-    /* ---------------------------------------------------------------------- */
+    /* Settings */
+
     const syncSettingsToUI = () => {
         for (const f of SETTING_FIELDS) $(f.id)[f.prop] = settings[f.key];
     };
@@ -555,8 +687,8 @@
 
     const flashSaved = () => {
         dom.saved.textContent = 'Saved';
-        clearTimeout(flashSaved.t);
-        flashSaved.t = setTimeout(() => { dom.saved.textContent = ''; }, 2000);
+        clearTimeout(flashSaved.timer);
+        flashSaved.timer = setTimeout(() => { dom.saved.textContent = ''; }, 2000);
     };
 
     const saveSettings = async () => {
@@ -585,10 +717,8 @@
         await saveSettings();
     };
 
-    /* ---------------------------------------------------------------------- */
-    /*  Data actions                                                          */
-    /* ---------------------------------------------------------------------- */
-    /** Runs a destructive action with buttons disabled, then reloads the list. */
+    /* Data actions */
+
     const runAction = async (action, successMessage) => {
         actionButtons.forEach(b => { b.disabled = true; });
         try {
@@ -635,9 +765,8 @@
         runAction(() => send('CLEAR_EXTENSION_HISTORY'), removedMessage);
     };
 
-    /* ---------------------------------------------------------------------- */
-    /*  Navigation & global handlers                                          */
-    /* ---------------------------------------------------------------------- */
+    /* Navigation & global handlers */
+
     const switchPanel = (targetId) => {
         dom.navButtons.forEach(btn => {
             const active = btn.dataset.panelTarget === targetId;
@@ -653,13 +782,11 @@
         if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
         const t = e.target;
         if (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) return;
-        if (document.querySelector('dialog[open]')) return;
-        if (document.getElementById('panel-history').hidden) return;
+        if (document.querySelector('dialog[open]') || $('panel-history').hidden) return;
         e.preventDefault();
         dom.search.focus();
     };
 
-    /** Keeps the list live while the page is open (events recorded in the background). */
     const refreshLive = debounce(async () => {
         await loadInstalled();
         applyFilters(true);
@@ -672,13 +799,24 @@
         refreshLive();
     };
 
-    /* ---------------------------------------------------------------------- */
-    /*  Wiring                                                                */
-    /* ---------------------------------------------------------------------- */
+    const onListClick = (e) => {
+        const header = e.target.closest('.session-header');
+        if (header) {
+            const open = header.getAttribute('aria-expanded') !== 'true';
+            header.setAttribute('aria-expanded', String(open));
+            header.nextElementSibling.hidden = !open;
+            if (open) expandedSessions.add(header.dataset.sessionId);
+            else expandedSessions.delete(header.dataset.sessionId);
+            return;
+        }
+        const item = e.target.closest('.history-item');
+        const record = item && byId.get(item.dataset.recordId);
+        if (record) openDetail(record);
+    };
+
     const setupEventListeners = () => {
         dom.navButtons.forEach(btn => btn.addEventListener('click', () => switchPanel(btn.dataset.panelTarget)));
 
-        // Native type="search": its built-in clear button and Esc also fire `input`.
         dom.search.addEventListener('input', debounce(() => {
             filters.search = dom.search.value.trim().toLowerCase();
             applyFilters();
@@ -688,20 +826,15 @@
         document.querySelectorAll('[data-close-panel]').forEach(btn => btn.addEventListener('click', closeSidePanel));
 
         dom.typeFilters.addEventListener('change', readTypeFilters);
-        $('select-all-filters-btn').addEventListener('click', () => { setTypeCheckboxes(new Set(EVENT_TYPES)); readTypeFilters(); });
-        $('select-none-filters-btn').addEventListener('click', () => { setTypeCheckboxes(new Set()); readTypeFilters(); });
+        dom.causeFilters.addEventListener('change', readCauseFilters);
+        $('select-all-filters-btn').addEventListener('click', () => { setChecked(dom.typeFilters, new Set(EVENT_TYPES)); readTypeFilters(); });
+        $('select-none-filters-btn').addEventListener('click', () => { setChecked(dom.typeFilters, new Set()); readTypeFilters(); });
         dom.startDate.addEventListener('change', readDateFilters);
         dom.endDate.addEventListener('change', readDateFilters);
         $('reset-filters-btn').addEventListener('click', resetFilters);
         dom.emptyClear.addEventListener('click', resetFilters);
 
-        // One listener for the whole list.
-        dom.list.addEventListener('click', (e) => {
-            const item = e.target.closest('.history-item');
-            const record = item && byId.get(item.dataset.recordId);
-            if (record) openDetail(record);
-        });
-
+        dom.list.addEventListener('click', onListClick);
         dom.prev.addEventListener('click', () => goToPage(page - 1));
         dom.next.addEventListener('click', () => goToPage(page + 1));
 
@@ -724,7 +857,8 @@
     };
 
     const init = async () => {
-        buildTypeFilters();
+        buildCheckboxes(dom.typeFilters, EVENT_TYPES, typeLabel);
+        buildCheckboxes(dom.causeFilters, CAUSE_SOURCES, (s) => CAUSE_LABELS[s]);
         setupEventListeners();
         $('current-year').textContent = new Date().getFullYear();
 

@@ -6,7 +6,6 @@
     <title>modcore Timeline | modcore EM</title>
     <meta name="description" content="Review and manage the activity of your browser extensions.">
     <meta name="color-scheme" content="light dark">
-    <!-- Shared tokens/base first so page styles can override them -->
     <link rel="stylesheet" href="../../shared/styles/main.css">
     <link rel="stylesheet" href="timeline.css">
 </head>
@@ -44,11 +43,10 @@
         </aside>
 
         <main class="content-area">
-            <!-- ============================ Timeline ============================ -->
             <section id="panel-history" class="content-panel" aria-labelledby="history-panel-title">
                 <header class="panel-header">
                     <h2 id="history-panel-title">Extension Activity</h2>
-                    <p>A chronological log of installs, updates, permission changes, and enable/disable events.</p>
+                    <p>What changed, when, and why: installs, updates, permission changes, and enable/disable events.</p>
                 </header>
 
                 <div class="panel-content">
@@ -61,7 +59,7 @@
                         <div class="history-search">
                             <span class="icon icon-search" aria-hidden="true"></span>
                             <input type="search" id="search-input" class="text-input"
-                                   placeholder="Search name, ID, or details  ( / )"
+                                   placeholder="Search name, ID, cause, or details  ( / )"
                                    aria-label="Search extension activity"
                                    autocomplete="off" spellcheck="false">
                         </div>
@@ -93,7 +91,6 @@
                 </div>
             </section>
 
-            <!-- ============================ Settings ============================ -->
             <section id="panel-settings" class="content-panel" aria-labelledby="settings-panel-title" hidden>
                 <header class="panel-header">
                     <h2 id="settings-panel-title">Timeline Settings</h2>
@@ -107,7 +104,7 @@
                             <div class="setting-label">
                                 <label for="tracking-enabled-toggle"><strong>Record extension activity</strong></label>
                                 <p class="text-secondary" id="tracking-enabled-desc">
-                                    Log installs, updates, enables, disables, and permission changes.
+                                    Log installs, updates, enables, disables, and permission changes, along with what caused each one.
                                     <a href="https://sites.google.com/view/modcore-em-help/manage-extensions/extension-activity-log-page" target="_blank" rel="noopener">Learn more</a>
                                 </p>
                             </div>
@@ -117,6 +114,13 @@
 
                     <fieldset class="content-section settings-fieldset">
                         <legend class="section-title small-title">Display</legend>
+                        <div class="setting-item">
+                            <div class="setting-label">
+                                <label for="group-sessions-toggle"><strong>Group related changes</strong></label>
+                                <p class="text-secondary" id="group-sessions-desc">Collapse changes made by one automation or profile run into a single entry. Applies to the newest and oldest first views.</p>
+                            </div>
+                            <input type="checkbox" role="switch" id="group-sessions-toggle" class="toggle-switch" aria-describedby="group-sessions-desc">
+                        </div>
                         <div class="setting-item">
                             <div class="setting-label">
                                 <label for="sort-order-select"><strong>Sort &amp; group</strong></label>
@@ -131,7 +135,7 @@
                         </div>
                         <div class="setting-item">
                             <div class="setting-label">
-                                <label for="logs-per-page-input"><strong>Events per page</strong></label>
+                                <label for="logs-per-page-input"><strong>Entries per page</strong></label>
                                 <p class="text-secondary" id="logs-per-page-desc">Between 5 and 500.</p>
                             </div>
                             <input type="number" id="logs-per-page-input" class="text-input number-input" min="5" max="500" step="1" inputmode="numeric" aria-describedby="logs-per-page-desc">
@@ -192,11 +196,6 @@
         </main>
     </div>
 
-    <!--
-      Unified side panel. Implemented as a modal <dialog> so the rest of the page
-      is inert while it is open, and Esc / backdrop-click / focus-trap come for free.
-      It hosts either the filters view or the event-details view.
-    -->
     <dialog id="side-panel" class="side-panel" closedby="any" aria-labelledby="side-panel-title">
         <header class="side-panel-header">
             <h3 id="side-panel-title">Filters</h3>
@@ -205,7 +204,6 @@
             </button>
         </header>
 
-        <!-- Filters view -->
         <section id="filters-view" class="side-panel-view">
             <div class="side-panel-body">
                 <fieldset class="filter-group">
@@ -218,6 +216,11 @@
                         </div>
                     </div>
                     <div class="checkbox-group" id="event-type-filters"></div>
+                </fieldset>
+
+                <fieldset class="filter-group">
+                    <legend class="filter-title">Cause</legend>
+                    <div class="checkbox-group" id="cause-filters"></div>
                 </fieldset>
 
                 <fieldset class="filter-group">
@@ -239,7 +242,6 @@
             </footer>
         </section>
 
-        <!-- Event details view -->
         <section id="details-view" class="side-panel-view" hidden>
             <div id="detail-content" class="side-panel-body"></div>
             <footer class="side-panel-footer">

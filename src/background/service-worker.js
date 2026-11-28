@@ -1,11 +1,3 @@
-/**
- * @file service-worker.js
- * modcore Extension Manager - background service worker.
- *
- **/
-
-'use strict';
-
 import {
     registerActionMenus,
     isActionMenuItem,
@@ -18,45 +10,35 @@ import {
     CRX_DOCS_URL,
 } from './actions-menu.js';
 import {
-    RULES_STORAGE_KEY,
     getUrlRulesCache,
-    getUrlConditionFromRule,
-    matchUrl,
     updateAlarmsAndCache,
     executeRuleAction,
     handleRuleAlarm,
+    runRuleNow,
 } from './automations-manager.js';
+import { RULES_STORAGE_KEY, getUrlCondition, matchUrl } from './automations-manager.js';
 import {
     initTimelineManager,
     onTimelineInstalled,
     onTimelineStartup,
 } from './timeline-manager.js';
 
-// ==========================================================================
-// Context Menu Constants
-// ==========================================================================
-
 const WEBSTORE_PATTERNS = [
     'https://chrome.google.com/webstore/detail/*',
     'https://chromewebstore.google.com/detail/*',
 ];
-
 const STATIC_CRX_CONTEXTS = ['page', 'frame', 'link', 'selection'];
 
 const MENU_CRX_FEATURES = 'crxFeatures';
 const MENU_CRX_DOWNLOAD = 'crxDownload';
-const MENU_CRX_DOCS     = 'crxDocs';
-const MENU_DONATE       = 'donate';
+const MENU_CRX_DOCS = 'crxDocs';
+const MENU_DONATE = 'donate';
 
-// ==========================================================================
-// Initialize timeline subsystem (registers its own listeners)
-// ==========================================================================
+const UNINSTALL_URL = 'https://sites.google.com/view/modcore-apps/modcore-apps/modcore-extension-manager/ui/uninstall';
+const DONATE_URL = 'https://www.patreon.com/cw/modcore';
 
 initTimelineManager();
-
-// ==========================================================================
-// Context Menu Management
-// ==========================================================================
+registerCrxListeners();
 
 function registerContextMenus() {
     chrome.contextMenus.removeAll(() => {
@@ -64,26 +46,17 @@ function registerContextMenus() {
             console.warn('removeAll menus:', chrome.runtime.lastError.message);
         }
 
-        chrome.contextMenus.create({
-            id: MENU_CRX_FEATURES,
-            title: 'CRX Features',
+        const crxItem = (id, title, parentId) => chrome.contextMenus.create({
+            id,
+            title,
+            parentId,
             contexts: STATIC_CRX_CONTEXTS,
             documentUrlPatterns: WEBSTORE_PATTERNS,
         });
-        chrome.contextMenus.create({
-            id: MENU_CRX_DOWNLOAD,
-            parentId: MENU_CRX_FEATURES,
-            title: 'Get CRX File',
-            contexts: STATIC_CRX_CONTEXTS,
-            documentUrlPatterns: WEBSTORE_PATTERNS,
-        });
-        chrome.contextMenus.create({
-            id: MENU_CRX_DOCS,
-            parentId: MENU_CRX_FEATURES,
-            title: 'modcore Source',
-            contexts: STATIC_CRX_CONTEXTS,
-            documentUrlPatterns: WEBSTORE_PATTERNS,
-        });
+
+        crxItem(MENU_CRX_FEATURES, 'CRX Features');
+        crxItem(MENU_CRX_DOWNLOAD, 'Get CRX File', MENU_CRX_FEATURES);
+        crxItem(MENU_CRX_DOCS, 'modcore Source', MENU_CRX_FEATURES);
 
         registerActionMenus();
 
@@ -97,96 +70,67 @@ function registerContextMenus() {
     });
 }
 
-chrome.tabs.onActivated.addListener(updateActionCrxMenu);
-
-// ==========================================================================
-// Lifecycle Events
-// ==========================================================================
-
 chrome.runtime.onInstalled.addListener(async (details) => {
-    console.log(`Extension ${details.reason}. Initializing systems.`);
-
     if (details.reason === 'install') {
         await chrome.storage.local.set({ [RULES_STORAGE_KEY]: [] });
     }
-
     await updateAlarmsAndCache();
-    // Also records this extension's own install/update in the timeline.
     await onTimelineInstalled(details);
     registerContextMenus();
-
-    chrome.runtime.setUninstallURL(
-        'https://sites.google.com/view/modcore-apps/modcore-apps/modcore-extension-manager/ui/uninstall'
-    );
+    chrome.runtime.setUninstallURL(UNINSTALL_URL);
 });
 
 chrome.runtime.onStartup.addListener(async () => {
-    console.log('Browser started. Re-initializing systems.');
     await updateAlarmsAndCache();
     await onTimelineStartup();
     updateActionCrxMenu();
 });
 
-// ==========================================================================
-// Message Handling (non-timeline)
-// ==========================================================================
+const RULE_MESSAGES = {
+    SAVE_RULES: async (rules) => {
+        if (!Array.isArray(rules)) throw new Error('Invalid rules payload.');
+        await chrome.storage.local.set({ [RULES_STORAGE_KEY]: rules });
+        await updateAlarmsAndCache();
+        return { status: 'success' };
+    },
+    RUN_RULE: async ({ id } = {}) => ({ status: 'success', ran: await runRuleNow(id) }),
+};
 
-chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
-    if (request?.type === 'SAVE_RULES') {
-        chrome.storage.local.set({ [RULES_STORAGE_KEY]: request.payload }, () => {
-            updateAlarmsAndCache();
-            sendResponse({ status: 'success' });
-        });
-        return true;
-    }
-    return false;
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    const handler = sender.id === chrome.runtime.id && RULE_MESSAGES[request?.type];
+    if (!handler) return false;
+    handler(request.payload).then(
+        sendResponse,
+        (err) => sendResponse({ status: 'error', message: err?.message || String(err) })
+    );
+    return true;
 });
 
-// ==========================================================================
-// Alarm Handling (non-timeline — timeline handles its own)
-// ==========================================================================
+chrome.alarms.onAlarm.addListener(handleRuleAlarm);
 
-chrome.alarms.onAlarm.addListener(async (alarm) => {
-    if (alarm.name.startsWith('rule_')) {
-        await handleRuleAlarm(alarm.name);
-    }
-});
-
-// ==========================================================================
-// Tab updates: action-menu refresh + URL-rule watcher
-// ==========================================================================
+chrome.tabs.onActivated.addListener(updateActionCrxMenu);
 
 chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
     if (changeInfo.url) updateActionCrxMenu();
-
     if (changeInfo.status !== 'complete' || !tab.url) return;
 
-    const rules = getUrlRulesCache();
-    if (!rules?.length) return;
-
-    for (const rule of rules) {
-        if (!rule.enabled) continue;
-        const urlCondition = getUrlConditionFromRule(rule);
-        if (urlCondition && matchUrl(tab.url, urlCondition.url, urlCondition.matchType)) {
+    for (const rule of getUrlRulesCache()) {
+        const condition = getUrlCondition(rule);
+        if (condition && matchUrl(tab.url, condition.url, condition.matchType)) {
             executeRuleAction(rule, { tabUrl: tab.url });
         }
     }
 });
 
-// ==========================================================================
-// Context menu click delegation
-// ==========================================================================
-
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-    if (info.menuItemId === MENU_CRX_DOWNLOAD || info.menuItemId === ACTION_MENU_CRX_DOWNLOAD) {
+    const id = info.menuItemId;
+    if (id === MENU_CRX_DOWNLOAD || id === ACTION_MENU_CRX_DOWNLOAD) {
         triggerCRXDownload(tab);
-    } else if (info.menuItemId === MENU_CRX_DOCS || info.menuItemId === ACTION_MENU_CRX_DOCS) {
+    } else if (id === MENU_CRX_DOCS || id === ACTION_MENU_CRX_DOCS) {
         chrome.tabs.create({ url: CRX_DOCS_URL });
-    } else if (isActionMenuItem(info.menuItemId)) {
-        handleActionMenuClick(info.menuItemId);
-    } else if (info.menuItemId === MENU_DONATE) {
-        chrome.tabs.create({ url: 'https://www.patreon.com/cw/modcore' });
+    } else if (isActionMenuItem(id)) {
+        handleActionMenuClick(id);
+    } else if (id === MENU_DONATE) {
+        chrome.tabs.create({ url: DONATE_URL });
     }
 });
-
-registerCrxListeners();
