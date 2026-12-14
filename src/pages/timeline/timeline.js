@@ -31,7 +31,6 @@
 
     const SETTING_FIELDS = [
         { key: 'trackingEnabled', id: 'tracking-enabled-toggle', prop: 'checked' },
-        { key: 'groupSessions', id: 'group-sessions-toggle', prop: 'checked' },
         { key: 'sortOrder', id: 'sort-order-select', prop: 'value' },
         { key: 'logsPerPage', id: 'logs-per-page-input', prop: 'value', int: true },
         { key: 'recordLimit', id: 'record-limit-input', prop: 'value', int: true },
@@ -40,27 +39,15 @@
 
     const DEFAULT_SETTINGS = {
         trackingEnabled: false,
-        groupSessions: true,
         sortOrder: 'desc',
-        logsPerPage: 25,
+        logsPerPage: 50,
         pruneDays: 90,
         recordLimit: 1000,
     };
 
     const $ = (id) => document.getElementById(id);
 
-    const el = (tag, className, text) => {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text != null) node.textContent = text;
-        return node;
-    };
-
-    const iconEl = (name, className = '') => {
-        const node = el('span', `icon icon-${name} ${className}`.trim());
-        node.setAttribute('aria-hidden', 'true');
-        return node;
-    };
+    const el = ModEl;
 
     const debounce = (fn, wait) => {
         let timer;
@@ -78,11 +65,7 @@
 
     const startOfDay = (ts) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); };
 
-    const notify = (() => {
-        const status = window.Status;
-        const make = (level) => (msg) => (status?.[level] ? status[level](msg) : console[level === 'error' ? 'error' : 'log'](msg));
-        return { info: make('info'), success: make('success'), error: make('error') };
-    })();
+    const notify = window.Status;
 
     const send = async (type, payload) => {
         const res = await chrome.runtime.sendMessage({ type, payload });
@@ -128,8 +111,8 @@
     let detailRecord = null;
 
     const dom = {
-        navButtons: document.querySelectorAll('.sidebar-button[data-panel-target]'),
-        panels: document.querySelectorAll('.content-panel'),
+        navButtons: document.querySelectorAll('.nav-item[data-panel-target]'),
+        panels: document.querySelectorAll('main > section'),
         search: $('search-input'),
         filterCount: $('filter-count'),
         typeFilters: $('event-type-filters'),
@@ -175,7 +158,7 @@
         if (!r.cause) return '';
         const parts = [`Cause: ${causeText(r.cause)}`];
         if (r.cause.trigger) parts.push(`Trigger: ${r.cause.trigger}`);
-        return parts.join(' · ');
+        return parts.join(', ');
     };
 
     const sessionTitle = (cause) => {
@@ -187,16 +170,10 @@
 
     /* Data loading */
 
-    const pickIcon = (icons) => {
-        if (!icons?.length) return null;
-        const sorted = [...icons].sort((a, b) => a.size - b.size);
-        return (sorted.find(i => i.size >= 48) ?? sorted.at(-1)).url;
-    };
-
     const loadInstalled = async () => {
         try {
             const exts = await chrome.management.getAll();
-            installed = new Map(exts.map(e => [e.id, { enabled: e.enabled, iconUrl: pickIcon(e.icons) }]));
+            installed = new Map(exts.map(e => [e.id, { enabled: e.enabled, icons: e.icons }]));
         } catch (e) {
             console.warn('Failed to load installed extensions:', e);
         }
@@ -262,7 +239,7 @@
 
     /** Collapses records sharing a session id into one entry (only in time-ordered views). */
     const buildEntries = (list) => {
-        if (!settings.groupSessions || !SESSION_MODES.includes(settings.sortOrder)) {
+        if (!SESSION_MODES.includes(settings.sortOrder)) {
             return list.map(record => ({ record, timestamp: record.timestamp }));
         }
         const sessions = new Map();
@@ -315,25 +292,10 @@
 
     /* List rendering */
 
-    const buildIcon = (record, wrapClass) => {
-        const wrap = el('span', wrapClass);
-        const box = el('span', 'icon-box');
-        const fallback = () => {
-            box.replaceChildren(el('span', 'icon-fallback', (record.extensionName || '?').charAt(0).toUpperCase()));
-        };
-        const url = installed.get(record.extensionId)?.iconUrl;
-        if (url) {
-            const img = el('img');
-            img.alt = '';
-            img.loading = 'lazy';
-            img.src = url;
-            img.addEventListener('error', fallback, { once: true });
-            box.append(img);
-        } else {
-            fallback();
-        }
-        wrap.append(box);
-        return wrap;
+    const buildIcon = (record, size = '') => {
+        const box = el('span', size);
+        ModExtIcon(box, installed.get(record.extensionId)?.icons);
+        return box;
     };
 
     const buildItem = (r) => {
@@ -343,30 +305,23 @@
         btn.dataset.recordId = r.id;
         byId.set(r.id, r);
 
-        const icon = buildIcon(r, 'item-icon');
-        icon.append(el('span', `status-badge status-badge-${r.eventType}`));
-
         const title = el('span', 'history-item-title');
         appendHighlighted(title, nameOf(r), filters.search);
         title.append(el('span', 'history-item-version', `v${r.extensionVersion || 'N/A'}`));
 
-        const summary = el('span', 'history-item-line');
-        appendHighlighted(summary, typeLabel(r.eventType) + (r.details ? ` — ${r.details}` : ''), filters.search);
+        const line = el('span', 'history-item-line');
+        const summary = typeLabel(r.eventType) + (r.details ? `: ${r.details}` : '');
+        const cause = causeLine(r);
+        appendHighlighted(line, cause ? `${summary}, ${cause}` : summary, filters.search);
 
         const main = el('span', 'history-item-main');
-        main.append(title, summary);
-        const cause = causeLine(r);
-        if (cause) {
-            const line = el('span', 'history-item-line');
-            appendHighlighted(line, cause, filters.search);
-            main.append(line);
-        }
+        main.append(title, line);
 
         const time = el('time', 'history-item-time', fmtTime.format(r.timestamp));
         time.dateTime = new Date(r.timestamp).toISOString();
         time.title = fmtFull.format(r.timestamp);
 
-        btn.append(icon, main, time);
+        btn.append(buildIcon(r), main, time);
         li.append(btn);
         return li;
     };
@@ -393,7 +348,7 @@
         header.setAttribute('aria-expanded', String(open));
 
         const badge = el('span', 'session-icon');
-        badge.append(iconEl(CAUSE_ICONS[entry.cause.source] ?? 'current'));
+        badge.append(ModIcon(CAUSE_ICONS[entry.cause.source] ?? 'current'));
 
         const main = el('span', 'history-item-main');
         const title = el('span', 'history-item-title');
@@ -405,7 +360,9 @@
         time.dateTime = new Date(entry.timestamp).toISOString();
         time.title = fmtFull.format(entry.timestamp);
 
-        header.append(badge, main, time, iconEl('arrow-down', 'session-chevron'));
+        const chevron = ModIcon('arrow-down', 'sm');
+        chevron.classList.add('session-chevron');
+        header.append(badge, main, time, chevron);
 
         const items = el('ul', 'session-items');
         items.hidden = !open;
@@ -506,22 +463,13 @@
     /* Detail view */
 
     const detailRow = (label, value) => {
-        const row = el('div', 'detail-row');
-        row.append(el('span', 'detail-label', label));
-        const val = el('span', 'detail-value');
+        const row = el('div', 'kv-row');
+        row.append(el('span', 'kv-label', label));
+        const val = el('span', 'kv-value');
         if (value instanceof Node) val.append(value);
         else val.textContent = value;
         row.append(val);
         return row;
-    };
-
-    const detailSection = (title, rows) => {
-        const section = el('section', 'detail-section');
-        section.append(el('h5', 'detail-section-title', title));
-        const body = el('div', 'detail-rows');
-        body.append(...rows.filter(Boolean));
-        section.append(body);
-        return section;
     };
 
     const causeRows = (r) => {
@@ -545,52 +493,48 @@
         for (const x of mine) { first = Math.min(first, x.timestamp); last = Math.max(last, x.timestamp); }
         const recent = mine.slice().sort(COMPARATORS.desc).slice(0, DETAIL_RECENT_ROWS);
 
-        const statusKind = ext ? (ext.enabled ? 'enabled' : 'disabled') : 'uninstalled';
         const statusText = ext ? (ext.enabled ? 'Enabled' : 'Disabled') : 'Uninstalled';
 
         const frag = document.createDocumentFragment();
 
         const header = el('div', 'detail-header');
         const identity = el('div', 'detail-identity');
-        identity.append(
-            el('h4', null, nameOf(r)),
-            el('span', 'detail-version', `Version ${r.extensionVersion || 'N/A'}`),
-            el('span', `detail-status detail-status-${statusKind}`, statusText),
+        const meta = el('div', 'detail-meta');
+        meta.append(
+            el('span', 'history-item-version', `v${r.extensionVersion || 'N/A'}`),
+            el('span', ext?.enabled ? 'badge badge-accent' : 'badge', statusText),
         );
-        header.append(buildIcon(r, 'item-icon'), identity);
+        identity.append(el('h4', null, nameOf(r)), meta);
+        header.append(buildIcon(r, 'ext-icon-lg'), identity);
         frag.append(header);
 
-        frag.append(detailSection('Event', [
+        const rows = el('div', 'kv');
+        rows.append(...[
             detailRow('Type', typeLabel(r.eventType)),
             detailRow('When', fmtFull.format(r.timestamp)),
-            r.details ? detailRow('Details', el('p', 'detail-text', r.details)) : null,
-        ]));
-
-        frag.append(detailSection('Cause', causeRows(r)));
-
-        frag.append(detailSection('Extension', [
-            detailRow('ID', el('code', 'detail-code', r.extensionId)),
+            r.details ? detailRow('Details', r.details) : null,
+            ...causeRows(r),
+            detailRow('Extension ID', el('code', null, r.extensionId)),
             detailRow('Total events', String(mine.length)),
             detailRow('First seen', fmtDate.format(first)),
             detailRow('Last seen', fmtDate.format(last)),
-        ]));
+        ].filter(Boolean));
+        frag.append(rows);
 
         if (recent.length) {
             const section = el('section', 'detail-section');
             section.append(el('h5', 'detail-section-title', 'Recent activity'));
-            const ul = el('ul', 'detail-recent-list');
+            const ul = el('ul', 'detail-recent');
             for (const x of recent) {
                 const li = el('li');
-                const left = el('div', 'detail-recent-event');
-                left.append(el('strong', null, typeLabel(x.eventType)));
-                if (x.details) left.append(el('span', 'detail-recent-details', x.details));
+                li.append(el('span', null, typeLabel(x.eventType)));
+                if (x.details) li.append(el('span', 'detail-recent-sub', x.details));
                 const cause = causeLine(x);
-                if (cause) left.append(el('span', 'detail-recent-details', cause));
+                if (cause) li.append(el('span', 'detail-recent-sub', cause));
 
-                const time = el('time', 'detail-recent-time', fmtFull.format(x.timestamp));
+                const time = el('time', null, fmtFull.format(x.timestamp));
                 time.dateTime = new Date(x.timestamp).toISOString();
-
-                li.append(left, time);
+                li.append(time);
                 ul.append(li);
             }
             section.append(ul);
@@ -624,7 +568,7 @@
     const buildCheckboxes = (container, values, labelFor) => {
         const frag = document.createDocumentFragment();
         for (const value of values) {
-            const label = el('label', 'checkbox-row');
+            const label = el('label', 'choice');
             const input = el('input');
             input.type = 'checkbox';
             input.value = value;
@@ -711,13 +655,15 @@
     };
 
     const resetDefaults = async () => {
-        if (!confirm('Reset all Timeline settings to their defaults?')) return;
+        if (!(await askConfirm('Reset all Timeline settings to their defaults?', 'Reset'))) return;
         settings = { ...DEFAULT_SETTINGS };
         syncSettingsToUI();
         await saveSettings();
     };
 
     /* Data actions */
+
+    const askConfirm = (message, ok = 'Delete') => ModConfirm(message, { ok });
 
     const runAction = async (action, successMessage) => {
         actionButtons.forEach(b => { b.disabled = true; });
@@ -736,7 +682,7 @@
 
     const removedMessage = (res) => `Removed ${plural(res.removed ?? 0, 'record')}.`;
 
-    const pruneNow = () => {
+    const pruneNow = async () => {
         const input = dom.pruneDays;
         const days = parseInt(input.value, 10);
         if (!input.checkValidity() || !Number.isFinite(days)) { input.reportValidity(); return; }
@@ -744,23 +690,23 @@
         const cutoff = Date.now() - days * DAY_MS;
         const count = records.filter(r => r.timestamp < cutoff).length;
         if (!count) { notify.info(`No records older than ${plural(days, 'day')}.`); return; }
-        if (!confirm(`Delete ${plural(count, 'record')} older than ${plural(days, 'day')}? This can\u2019t be undone.`)) return;
+        if (!(await askConfirm(`Delete ${plural(count, 'record')} older than ${plural(days, 'day')}? This can\u2019t be undone.`))) return;
 
         runAction(() => send('PRUNE_HISTORY_BY_DAYS', { daysToKeep: days }), removedMessage);
     };
 
-    const pruneInactive = () => {
+    const pruneInactive = async () => {
         if (installed.size === 0) { notify.error('Couldn\u2019t read the installed extensions list.'); return; }
         const count = records.filter(r => !installed.has(r.extensionId)).length;
         if (!count) { notify.info('No history for uninstalled extensions.'); return; }
-        if (!confirm(`Delete ${plural(count, 'record')} for extensions that are no longer installed? This can\u2019t be undone.`)) return;
+        if (!(await askConfirm(`Delete ${plural(count, 'record')} for extensions that are no longer installed? This can\u2019t be undone.`))) return;
 
         runAction(() => send('PRUNE_INACTIVE_EXTENSIONS'), removedMessage);
     };
 
-    const clearAll = () => {
+    const clearAll = async () => {
         if (!records.length) { notify.info('There\u2019s no history to clear.'); return; }
-        if (!confirm(`Delete all ${plural(records.length, 'record')}? This can\u2019t be undone.`)) return;
+        if (!(await askConfirm(`Delete all ${plural(records.length, 'record')}? This can\u2019t be undone.`, 'Clear all'))) return;
 
         runAction(() => send('CLEAR_EXTENSION_HISTORY'), removedMessage);
     };
@@ -770,7 +716,6 @@
     const switchPanel = (targetId) => {
         dom.navButtons.forEach(btn => {
             const active = btn.dataset.panelTarget === targetId;
-            btn.classList.toggle('active', active);
             if (active) btn.setAttribute('aria-current', 'page');
             else btn.removeAttribute('aria-current');
         });
@@ -860,7 +805,6 @@
         buildCheckboxes(dom.typeFilters, EVENT_TYPES, typeLabel);
         buildCheckboxes(dom.causeFilters, CAUSE_SOURCES, (s) => CAUSE_LABELS[s]);
         setupEventListeners();
-        $('current-year').textContent = new Date().getFullYear();
 
         await Promise.all([loadSettings(), loadInstalled(), loadHistory()]);
         applyFilters();

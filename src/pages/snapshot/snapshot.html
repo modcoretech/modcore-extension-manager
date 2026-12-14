@@ -3,180 +3,124 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="modcore Snapshot - Back up and restore your extension data">
+    <meta name="description" content="modcore Snapshot: back up and restore your extension data">
     <title>modcore Snapshot</title>
+    <link rel="stylesheet" href="../../shared/css/modui.css">
+    <link rel="stylesheet" href="../../shared/css/app.css">
     <link rel="stylesheet" href="snapshot.css">
-    <link rel="stylesheet" href="../../shared/styles/main.css">
 </head>
 <body>
-    <div class="app">
-        <header class="hero">
-            <h1 class="hero-title">modcore Snapshot</h1>
-            <p class="hero-subtitle">
-                Save a copy of your extension data to a file, or bring it back from a previous backup.
-            </p>
-
-            <div class="hero-actions" role="group" aria-label="Primary actions">
-                <button type="button" class="action-card" id="action-backup">
-                    <span class="action-card-icon-wrap">
-                        <span class="icon icon-download" aria-hidden="true"></span>
-                    </span>
-                    <span class="action-card-body">
-                        <span class="action-card-title">Create backup</span>
-                        <span class="action-card-desc">Save your data to a file you can keep anywhere.</span>
-                    </span>
-                    <span class="icon icon-arrow-right action-card-arrow" aria-hidden="true"></span>
-                </button>
-
-                <button type="button" class="action-card" id="action-restore">
-                    <span class="action-card-icon-wrap">
-                        <span class="icon icon-upload" aria-hidden="true"></span>
-                    </span>
-                    <span class="action-card-body">
-                        <span class="action-card-title">Restore backup</span>
-                        <span class="action-card-desc">Bring your data back from a previous backup.</span>
-                    </span>
-                    <span class="icon icon-arrow-right action-card-arrow" aria-hidden="true"></span>
-                </button>
+    <main class="content column">
+        <header class="page-head">
+            <div>
+                <h1 class="page-title">Snapshot</h1>
+                <p class="page-sub">Save a copy of your extension data to a file, or bring it back from a backup.</p>
             </div>
         </header>
 
-        <main class="main">
-            <section class="data-section" aria-labelledby="data-section-title">
-                <header class="section-head">
-                    <h2 class="section-title" id="data-section-title">Your data on this device</h2>
-                    <p class="section-subtitle">Stored in this browser profile. Clear anything you no longer need.</p>
-                </header>
-                <div class="data-grid" id="data-grid"></div>
-            </section>
-        </main>
-    </div>
+        <div class="actions" role="group" aria-label="Primary actions">
+            <button type="button" class="action" id="action-backup">
+                <span class="icon icon-lg i-install" aria-hidden="true"></span>
+                <span class="action-body"><span class="action-title">Create backup</span>
+                <span class="action-text">Save your data to a file you can keep anywhere.</span></span>
+            </button>
+            <button type="button" class="action" id="action-restore">
+                <span class="icon icon-lg i-upload" aria-hidden="true"></span>
+                <span class="action-body"><span class="action-title">Restore backup</span>
+                <span class="action-text">Bring your data back from a previous backup.</span></span>
+            </button>
+        </div>
 
-    <!-- ============================================================
-         Backup dialog
-         ============================================================ -->
+        <section class="section" aria-labelledby="data-section-title">
+            <div class="section-head">
+                <h2 class="section-title" id="data-section-title">Your data on this device</h2>
+                <p class="section-sub">Stored in this browser profile. Clear anything you no longer need.</p>
+            </div>
+            <div class="data-list" id="data-grid"></div>
+        </section>
+
+        <footer class="links">
+            <nav class="links-list" aria-label="Help and links">
+                <a href="https://sites.google.com/view/modcore-em-help" target="_blank" rel="noopener noreferrer">Help center</a>
+                <a href="https://sites.google.com/view/modcore-em-help/general-information/contributions/documents" target="_blank" rel="noopener noreferrer">Documents</a>
+                <a href="https://github.com/modcoretech/modcore-extension-manager" target="_blank" rel="noopener noreferrer">GitHub</a>
+                <a href="https://github.com/modcoretech/modcore-extension-manager/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+                <a href="https://www.patreon.com/cw/modcore" target="_blank" rel="noopener noreferrer">Support on Patreon</a>
+            </nav>
+            <p class="t-xs text-secondary" id="footer-info"></p>
+        </footer>
+    </main>
+
     <dialog class="modal" id="backup-dialog" aria-labelledby="backup-dialog-title">
-        <div class="modal-panel">
-            <header class="modal-head">
-                <div class="modal-head-text">
-                    <h2 class="modal-title" id="backup-dialog-title">Create backup</h2>
-                    <p class="modal-subtitle">Choose what to include in your backup file.</p>
-                </div>
-                <button type="button" class="btn-icon modal-close" data-close aria-label="Close">
-                    <span class="icon icon-close" aria-hidden="true"></span>
-                </button>
-            </header>
-
-            <div class="modal-body">
-                <div class="option-list" id="backup-options">
-                    <!-- populated by JS from DATA_CATEGORIES -->
-                </div>
-                <p class="field-error" id="backup-error" role="alert" hidden></p>
+        <div class="modal-head">
+            <div>
+                <h2 class="card-title" id="backup-dialog-title">Create backup</h2>
+                <p class="card-text">Choose what to include in your backup file.</p>
             </div>
-
-            <footer class="modal-foot">
-                <button type="button" class="btn secondary" data-close>Cancel</button>
-                <button type="button" class="btn primary" id="backup-create">
-                    <span class="icon icon-download" aria-hidden="true"></span>
-                    Create backup
-                </button>
-            </footer>
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" data-modal-close aria-label="Close">
+                <span class="icon i-close" aria-hidden="true"></span>
+            </button>
+        </div>
+        <div class="option-list" id="backup-options"></div>
+        <p class="field-error" id="backup-error" role="alert" hidden></p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" data-modal-close>Cancel</button>
+            <button type="button" class="btn btn-primary" id="backup-create">Create backup</button>
         </div>
     </dialog>
 
-    <!-- ============================================================
-         Restore dialog
-         ============================================================ -->
     <dialog class="modal" id="restore-dialog" aria-labelledby="restore-dialog-title">
-        <div class="modal-panel">
-            <header class="modal-head">
-                <div class="modal-head-text">
-                    <h2 class="modal-title" id="restore-dialog-title">Restore backup</h2>
-                    <p class="modal-subtitle">Choose a backup file to restore from.</p>
-                </div>
-                <button type="button" class="btn-icon modal-close" data-close aria-label="Close">
-                    <span class="icon icon-close" aria-hidden="true"></span>
-                </button>
-            </header>
-
-            <div class="modal-body">
-                <!-- Step 1: Upload -->
-                <div class="upload-zone" id="restore-upload-zone">
-                    <input type="file"
-                           id="restore-file-input"
-                           class="upload-input"
-                           accept=".json,application/json"
-                           aria-describedby="restore-upload-hint">
-                    <label for="restore-file-input" class="upload-label">
-                        <span class="upload-icon-wrap">
-                            <span class="icon icon-upload" aria-hidden="true"></span>
-                        </span>
-                        <span class="upload-text">Click to choose a file or drag it here</span>
-                        <span class="upload-hint" id="restore-upload-hint">Accepts .json files</span>
-                    </label>
-                </div>
-
-                <!-- Step 2: Review (only appears once a valid file is loaded) -->
-                <div class="restore-review" id="restore-review" hidden>
-                    <div class="file-chip">
-                        <span class="icon icon-check" aria-hidden="true"></span>
-                        <span class="file-chip-name" id="restore-file-name"></span>
-                        <button type="button" class="btn-icon file-chip-remove" id="restore-file-remove" aria-label="Choose a different file">
-                            <span class="icon icon-close" aria-hidden="true"></span>
-                        </button>
-                    </div>
-
-                    <div class="restore-summary">
-                        <p class="restore-summary-label" id="restore-summary-label">This backup contains:</p>
-                        <div class="option-list" id="restore-options"></div>
-                    </div>
-
-                    <div class="warning">
-                        <span class="icon icon-warning-status warning-icon" aria-hidden="true"></span>
-                        <p>Restoring replaces the current data in the categories you keep selected.</p>
-                    </div>
-                </div>
-
-                <p class="field-error" id="restore-error" role="alert" hidden></p>
+        <div class="modal-head">
+            <div>
+                <h2 class="card-title" id="restore-dialog-title">Restore backup</h2>
+                <p class="card-text">Choose a backup file to restore from.</p>
             </div>
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" data-modal-close aria-label="Close">
+                <span class="icon i-close" aria-hidden="true"></span>
+            </button>
+        </div>
 
-            <footer class="modal-foot">
-                <button type="button" class="btn secondary" data-close>Cancel</button>
-                <button type="button" class="btn danger" id="restore-confirm" disabled>
-                    <span class="icon icon-upload" aria-hidden="true"></span>
-                    Restore
+        <div class="upload" id="restore-upload-zone">
+            <input type="file" id="restore-file-input" class="sr-only" accept=".json,application/json" aria-describedby="restore-upload-hint">
+            <label for="restore-file-input" class="upload-label">
+                <span class="icon icon-lg i-upload" aria-hidden="true"></span>
+                <span>Choose a file or drag it here</span>
+                <span class="hint" id="restore-upload-hint">Accepts .json files</span>
+            </label>
+        </div>
+
+        <div class="restore-review" id="restore-review" hidden>
+            <div class="file-chip">
+                <span class="icon i-check" aria-hidden="true"></span>
+                <span class="file-name" id="restore-file-name"></span>
+                <button type="button" class="btn btn-ghost btn-icon btn-sm" id="restore-file-remove" aria-label="Choose a different file">
+                    <span class="icon i-close" aria-hidden="true"></span>
                 </button>
-            </footer>
+            </div>
+            <p class="label" id="restore-summary-label">This backup contains:</p>
+            <div class="option-list" id="restore-options"></div>
+            <div class="alert">
+                <span class="icon i-warning" aria-hidden="true"></span>
+                <div class="alert-text">Restoring replaces the current data in the categories you keep selected.</div>
+            </div>
+        </div>
+
+        <p class="field-error" id="restore-error" role="alert" hidden></p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" data-modal-close>Cancel</button>
+            <button type="button" class="btn btn-primary" id="restore-confirm" disabled>Restore</button>
         </div>
     </dialog>
 
-    <!-- ============================================================
-         Confirm dialog
-         ============================================================ -->
-    <dialog class="modal" id="confirm-dialog" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-message">
-        <div class="modal-panel modal-panel-sm">
-            <header class="modal-head">
-                <h2 class="modal-title" id="confirm-dialog-title">Are you sure?</h2>
-                <button type="button" class="btn-icon modal-close" data-close aria-label="Close">
-                    <span class="icon icon-close" aria-hidden="true"></span>
-                </button>
-            </header>
-            <div class="modal-body">
-                <p class="modal-message" id="confirm-dialog-message"></p>
-            </div>
-            <footer class="modal-foot">
-                <button type="button" class="btn secondary" id="confirm-cancel" data-close>Cancel</button>
-                <button type="button" class="btn danger" id="confirm-ok">Confirm</button>
-            </footer>
-        </div>
-    </dialog>
 
-    <!-- Loading overlay -->
-    <div class="loading-overlay" id="loading-overlay" hidden role="status" aria-live="polite">
-        <div class="spinner" aria-hidden="true"></div>
-        <p id="loading-text">Working…</p>
+    <div class="busy" id="loading-overlay" hidden role="status" aria-live="polite">
+        <div class="busy-card">
+            <span class="spinner" aria-hidden="true"></span>
+            <span id="loading-text">Working</span>
+        </div>
     </div>
 
+    <script src="../../shared/js/ui.js"></script>
     <script src="../../shared/report.js"></script>
     <script src="../../shared/modcore-status.js"></script>
     <script src="snapshot.js"></script>

@@ -3,100 +3,80 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="color-scheme" content="light dark">
-    <title>Automations - modcore EM</title>
-    <link rel="stylesheet" href="../../shared/styles/main.css">
+    <title>Automations | modcore Extension Manager</title>
+    <meta name="description" content="Rules that enable, disable or apply profiles based on time or the sites you visit.">
+    <link rel="stylesheet" href="../../shared/css/modui.css">
+    <link rel="stylesheet" href="../../shared/css/app.css">
     <link rel="stylesheet" href="automations.css">
 </head>
 <body>
-    <div class="page-wrapper">
+    <div class="shell">
         <aside class="sidebar">
             <h1 class="sidebar-title">Automations</h1>
-            <nav class="sidebar-nav" aria-label="Automations sections">
-                <ul>
-                    <li>
-                        <button type="button" class="nav-item" data-nav="rules" aria-controls="panel-rules">
-                            <span class="icon icon-list" aria-hidden="true"></span>
-                            <span class="nav-label">Rules</span>
-                            <span class="nav-count" id="rules-count" hidden></span>
-                        </button>
-                    </li>
-                    <li>
-                        <button type="button" class="nav-item" data-nav="editor" aria-controls="panel-editor">
-                            <span class="icon icon-plus" aria-hidden="true"></span>
-                            <span class="nav-label">New rule</span>
-                        </button>
-                    </li>
-                    <li>
-                        <a class="nav-item" href="https://sites.google.com/view/modcore-em-help/manage-extensions/rules-page" target="_blank" rel="noopener noreferrer">
-                            <span class="icon icon-help" aria-hidden="true"></span>
-                            <span class="nav-label">Help</span>
-                        </a>
-                    </li>
-                </ul>
+            <nav class="nav" aria-label="Automations sections">
+                <button type="button" class="nav-item" data-nav="rules" aria-controls="panel-rules">
+                    <span>Rules</span>
+                    <span class="count" id="rules-count" hidden></span>
+                </button>
+                <button type="button" class="nav-item" data-nav="editor" aria-controls="panel-editor">Editor</button>
+                <a class="nav-item" href="https://sites.google.com/view/modcore-em-help/manage-extensions/rules-page" target="_blank" rel="noopener noreferrer">Help</a>
             </nav>
         </aside>
 
-        <main class="content-area">
-            <section id="panel-rules" class="panel" aria-labelledby="rules-heading" hidden>
-                <header class="panel-header">
+        <main class="content">
+            <section id="panel-rules" class="column" aria-labelledby="rules-heading" hidden>
+                <header class="page-head">
                     <div>
-                        <h2 id="rules-heading">Rules</h2>
-                        <p id="rules-summary" class="muted">Automatically enable, disable, or apply profiles based on time or the sites you visit.</p>
+                        <h2 id="rules-heading" class="page-title">Rules</h2>
+                        <p id="rules-summary" class="page-sub">Automatically enable, disable or apply profiles based on time or the sites you visit.</p>
                     </div>
-                    <button type="button" class="btn primary" id="new-rule-btn">
-                        <span class="icon icon-plus" aria-hidden="true"></span>
-                        New rule
-                    </button>
+                    <button type="button" class="btn btn-primary" id="new-rule-btn">New rule</button>
                 </header>
 
                 <div class="toolbar" id="toolbar">
-                    <div class="search-box">
-                        <span class="icon icon-search" aria-hidden="true"></span>
-                        <input type="search" id="rule-search" placeholder="Search rules…" aria-label="Search rules" autocomplete="off" spellcheck="false">
+                    <div class="input-wrap">
+                        <span class="icon i-search" aria-hidden="true"></span>
+                        <input type="search" id="rule-search" class="input" placeholder="Search rules" aria-label="Search rules" autocomplete="off" spellcheck="false">
                     </div>
-                    <button type="button" class="btn" id="filter-btn" aria-haspopup="dialog">
-                        <span class="icon icon-filter" aria-hidden="true"></span>
+                    <button type="button" class="btn btn-secondary" id="filter-btn" aria-haspopup="dialog">
+                        <span class="icon i-filter" aria-hidden="true"></span>
                         <span>Filter</span>
-                        <span id="filter-count" class="filter-count" hidden></span>
+                        <span id="filter-count" class="count" hidden></span>
                     </button>
                 </div>
 
-                <div id="empty-state" class="empty-state" hidden>
-                    <span class="empty-icon icon icon-rules" aria-hidden="true"></span>
-                    <h3>No automation rules yet</h3>
-                    <p>Create a rule to switch extensions or profiles automatically, for example enabling work tools on weekdays or a dev extension on github.com.</p>
-                    <button type="button" class="btn primary" id="empty-add-btn">
-                        <span class="icon icon-plus" aria-hidden="true"></span>
-                        Create your first rule
-                    </button>
+                <div id="empty-state" class="empty" hidden>
+                    <span class="icon i-rules" aria-hidden="true"></span>
+                    <h3 class="empty-title">No automation rules yet</h3>
+                    <p class="empty-text">Create a rule to switch extensions or profiles automatically, for example work tools on weekdays or a dev extension on github.com.</p>
+                    <button type="button" class="btn btn-primary" id="empty-add-btn">Create your first rule</button>
                 </div>
 
-                <div id="no-results" class="empty-state compact" hidden>
-                    <span class="empty-icon icon icon-search-off" aria-hidden="true"></span>
-                    <h3>No rules match</h3>
-                    <p>Try a different search or clear the filters.</p>
-                    <button type="button" class="btn" id="clear-filters-btn">Clear filters</button>
+                <div id="no-results" class="empty empty-compact" hidden>
+                    <span class="icon i-search-off" aria-hidden="true"></span>
+                    <h3 class="empty-title">No rules match</h3>
+                    <p class="empty-text">Try a different search or clear the filters.</p>
+                    <button type="button" class="btn btn-secondary" id="clear-filters-btn">Clear filters</button>
                 </div>
 
-                <div class="list-header" id="list-header" hidden>
-                    <label class="check-all">
+                <div id="list-header" class="list-header" hidden>
+                    <label class="choice">
                         <input type="checkbox" id="select-all" aria-label="Select all visible rules">
-                        <span id="list-count" class="muted"></span>
+                        <span class="text-secondary">Select all</span>
                     </label>
                 </div>
-                <ul id="rules-list" class="rule-list" aria-label="Automation rules"></ul>
+                <div id="rules-list" class="rule-list" aria-label="Automation rules"></div>
             </section>
 
-            <section id="panel-editor" class="panel" aria-labelledby="editor-heading" hidden>
-                <header class="panel-header">
-                    <div class="header-with-back">
-                        <button type="button" class="btn-icon" id="back-btn" aria-label="Back to rules">
-                            <span class="icon icon-arrow-left" aria-hidden="true"></span>
+            <section id="panel-editor" class="column-wide" aria-labelledby="editor-heading" hidden>
+                <header class="page-head">
+                    <div class="head-back">
+                        <button type="button" class="btn btn-secondary btn-icon" id="back-btn" aria-label="Back to rules">
+                            <span class="icon i-arrow-left" aria-hidden="true"></span>
                         </button>
                         <div>
-                            <h2 id="editor-heading">New rule</h2>
-                            <p class="muted">Choose when the rule runs and what it does.</p>
+                            <h2 id="editor-heading" class="page-title">New rule</h2>
+                            <p class="page-sub">Choose when the rule runs and what it does.</p>
                         </div>
                     </div>
                 </header>
@@ -104,130 +84,109 @@
                 <form id="rule-form" class="editor" novalidate>
                     <input type="hidden" id="rule-id">
                     <div class="editor-main">
-                        <section class="card">
+                        <section class="stack editor-section">
                             <h3 class="card-title">Basics</h3>
                             <div class="field">
                                 <label for="rule-name" class="label">Name</label>
-                                <input type="text" id="rule-name" placeholder="e.g. Work focus" maxlength="80" autocomplete="off" aria-describedby="rule-name-error">
-                                <p id="rule-name-error" class="error" role="alert"></p>
+                                <input type="text" id="rule-name" class="input" placeholder="Work focus" maxlength="80" autocomplete="off" aria-describedby="rule-name-error">
+                                <p id="rule-name-error" class="field-error" role="alert"></p>
                             </div>
-                            <div class="switch-row">
-                                <label class="switch" aria-label="Rule enabled">
-                                    <input type="checkbox" id="rule-enabled" checked>
-                                    <span class="slider"></span>
-                                </label>
-                                <div>
-                                    <strong id="rule-enabled-label">Enabled</strong>
-                                    <p class="muted small">Disabled rules are kept but never run.</p>
-                                </div>
-                            </div>
+                            <label class="choice switch">
+                                <input type="checkbox" id="rule-enabled" role="switch" checked>
+                                <span id="rule-enabled-label">Enabled</span>
+                            </label>
+                            <p class="hint">Disabled rules are kept but never run.</p>
                         </section>
 
-                        <section class="card">
-                            <div class="card-head">
-                                <div>
-                                    <h3 class="card-title">When</h3>
-                                    <p class="muted small">Every condition must be true for the rule to run.</p>
-                                </div>
+                        <section class="stack editor-section">
+                            <div>
+                                <h3 class="card-title">When</h3>
+                                <p class="card-text">Every condition must be true for the rule to run.</p>
                             </div>
                             <div id="conditions" class="stack"></div>
-                            <button type="button" class="add-btn" id="add-condition">
-                                <span class="icon icon-plus" aria-hidden="true"></span>
-                                Add condition
-                            </button>
-                            <p id="conditions-error" class="error" role="alert"></p>
+                            <button type="button" class="btn btn-secondary btn-sm add-btn" id="add-condition">Add condition</button>
+                            <p id="conditions-error" class="field-error" role="alert"></p>
                         </section>
 
-                        <section class="card">
-                            <div class="card-head">
-                                <div>
-                                    <h3 class="card-title">Then</h3>
-                                    <p class="muted small">Actions run in order, top to bottom.</p>
-                                </div>
+                        <section class="stack editor-section">
+                            <div>
+                                <h3 class="card-title">Then</h3>
+                                <p class="card-text">Actions run in order, top to bottom.</p>
                             </div>
                             <div id="actions" class="stack"></div>
-                            <button type="button" class="add-btn" id="add-action">
-                                <span class="icon icon-plus" aria-hidden="true"></span>
-                                Add action
-                            </button>
-                            <p id="actions-error" class="error" role="alert"></p>
+                            <button type="button" class="btn btn-secondary btn-sm add-btn" id="add-action">Add action</button>
+                            <p id="actions-error" class="field-error" role="alert"></p>
                         </section>
                     </div>
 
                     <aside class="editor-aside">
-                        <section class="card summary-card" aria-live="polite">
+                        <section class="editor-section" aria-live="polite">
                             <h3 class="card-title">Summary</h3>
-                            <div id="summary" class="summary"></div>
+                            <div id="summary" class="stack summary"></div>
                         </section>
                     </aside>
 
                     <footer class="form-footer">
-                        <button type="button" class="btn tertiary" id="cancel-btn">Cancel</button>
-                        <button type="submit" class="btn primary" id="save-btn">Save rule</button>
+                        <button type="button" class="btn btn-secondary" id="cancel-btn">Cancel</button>
+                        <button type="submit" class="btn btn-primary" id="save-btn">Save rule</button>
                     </footer>
                 </form>
             </section>
         </main>
     </div>
 
-    <div id="bulk-bar" class="bulk-bar" role="toolbar" aria-label="Bulk actions" hidden>
-        <div class="bulk-inner">
-            <span id="bulk-count" class="bulk-count" aria-live="polite">0 selected</span>
-            <div class="bulk-buttons">
-                <button type="button" class="btn" id="bulk-enable">Enable</button>
-                <button type="button" class="btn" id="bulk-disable">Disable</button>
-                <button type="button" class="btn danger" id="bulk-delete">Delete</button>
-                <button type="button" class="btn-icon" id="bulk-clear" aria-label="Clear selection">
-                    <span class="icon icon-close" aria-hidden="true"></span>
-                </button>
-            </div>
-        </div>
-    </div>
-
-    <dialog id="filter-sheet" class="side-panel" closedby="any" aria-labelledby="filter-title">
-        <header class="side-panel-header">
-            <h3 id="filter-title">Filters</h3>
-            <button type="button" class="btn-icon" id="filter-close" aria-label="Close filters">
-                <span class="icon icon-close" aria-hidden="true"></span>
+    <dialog id="filter-sheet" class="sheet" closedby="any" aria-labelledby="filter-title">
+        <div class="sheet-head">
+            <h3 id="filter-title" class="card-title">Filters</h3>
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" id="filter-close" aria-label="Close filters">
+                <span class="icon i-close" aria-hidden="true"></span>
             </button>
-        </header>
-        <div class="side-panel-body">
+        </div>
+        <div class="sheet-body">
             <fieldset class="filter-group">
                 <legend class="filter-title">Status</legend>
-                <label class="option-row"><input type="radio" name="filter-status" value="all" checked> All rules</label>
-                <label class="option-row"><input type="radio" name="filter-status" value="enabled"> Enabled</label>
-                <label class="option-row"><input type="radio" name="filter-status" value="disabled"> Disabled</label>
+                <label class="choice"><input type="radio" name="filter-status" value="all" checked> All rules</label>
+                <label class="choice"><input type="radio" name="filter-status" value="enabled"> Active</label>
+                <label class="choice"><input type="radio" name="filter-status" value="disabled"> Off</label>
             </fieldset>
             <fieldset class="filter-group">
                 <legend class="filter-title">Trigger</legend>
-                <label class="option-row"><input type="radio" name="filter-trigger" value="all" checked> Any trigger</label>
-                <label class="option-row"><input type="radio" name="filter-trigger" value="time"> Time-based</label>
-                <label class="option-row"><input type="radio" name="filter-trigger" value="url"> URL-based</label>
+                <label class="choice"><input type="radio" name="filter-trigger" value="all" checked> Any trigger</label>
+                <label class="choice"><input type="radio" name="filter-trigger" value="time"> Time</label>
+                <label class="choice"><input type="radio" name="filter-trigger" value="url"> URL</label>
             </fieldset>
             <fieldset class="filter-group">
                 <legend class="filter-title">Sort by</legend>
-                <label class="option-row"><input type="radio" name="filter-sort" value="default" checked> Default order</label>
-                <label class="option-row"><input type="radio" name="filter-sort" value="name"> Name (A&ndash;Z)</label>
-                <label class="option-row"><input type="radio" name="filter-sort" value="recent"> Recently run</label>
+                <label class="choice"><input type="radio" name="filter-sort" value="default" checked> Default order</label>
+                <label class="choice"><input type="radio" name="filter-sort" value="name"> Name</label>
+                <label class="choice"><input type="radio" name="filter-sort" value="recent"> Recently run</label>
             </fieldset>
         </div>
-        <footer class="side-panel-footer">
-            <button type="button" class="btn tertiary" id="filter-reset">Reset all</button>
-            <button type="button" class="btn primary" id="filter-done">Done</button>
-        </footer>
+        <div class="sheet-foot">
+            <button type="button" class="btn btn-secondary" id="filter-reset">Reset all</button>
+            <button type="button" class="btn btn-primary" id="filter-done">Done</button>
+        </div>
     </dialog>
 
-    <dialog id="confirm-dialog" class="dialog" aria-labelledby="confirm-title">
-        <form method="dialog">
-            <h3 id="confirm-title">Please confirm</h3>
-            <p id="confirm-message"></p>
-            <div class="dialog-buttons">
-                <button type="submit" value="cancel" class="btn tertiary">Cancel</button>
-                <button type="submit" value="confirm" class="btn danger" id="confirm-ok">Confirm</button>
-            </div>
-        </form>
-    </dialog>
+    <div id="row-menu" class="menu" popover="auto" role="menu" aria-label="Rule actions">
+        <button type="button" class="menu-item" role="menuitem" data-menu="run"><span class="icon i-refresh" aria-hidden="true"></span><span>Run now</span></button>
+        <button type="button" class="menu-item" role="menuitem" data-menu="duplicate"><span class="icon i-copy" aria-hidden="true"></span><span>Duplicate</span></button>
+        <button type="button" class="menu-item" role="menuitem" data-menu="delete"><span class="icon i-trash" aria-hidden="true"></span><span>Delete</span></button>
+    </div>
 
+    <div id="bulk-bar" class="bulk-bar" role="toolbar" aria-label="Bulk actions" hidden>
+        <span id="bulk-count" class="t-sm" aria-live="polite">0 selected</span>
+        <button type="button" class="btn btn-secondary btn-sm" id="bulk-enable">Enable</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="bulk-disable">Disable</button>
+        <button type="button" class="btn btn-primary btn-sm" id="bulk-delete">Delete</button>
+        <button type="button" class="btn btn-ghost btn-icon btn-sm" id="bulk-clear" aria-label="Clear selection">
+            <span class="icon i-close" aria-hidden="true"></span>
+        </button>
+    </div>
+
+
+
+    <script src="../../shared/js/ui.js"></script>
     <script type="module" src="automations.js"></script>
     <script src="../../shared/report.js"></script>
     <script src="../../shared/modcore-status.js"></script>

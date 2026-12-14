@@ -16,7 +16,7 @@ export function getConditions(trigger) {
     return Array.isArray(list) ? list.filter(Boolean) : [];
 }
 
-export const getTimeConditions = (rule) => getConditions(rule?.trigger).filter(isTimeCondition);
+const getTimeConditions = (rule) => getConditions(rule?.trigger).filter(isTimeCondition);
 
 export const getUrlCondition = (rule) =>
     getConditions(rule?.trigger).find(c => c.type === 'url') ?? null;
@@ -37,7 +37,7 @@ const toMinutes = (value, fallback) => {
 };
 
 /** Whether a time condition is true at `minute` (0-1439) of weekday `day` (0 = Sunday). Handles overnight ranges. */
-export function conditionActiveAt(condition, day, minute) {
+function conditionActiveAt(condition, day, minute) {
     const days = condition.days || [];
     if (condition.type === 'time') {
         return days.includes(day) && minute === toMinutes(condition.time, '00:00');
@@ -62,7 +62,7 @@ export function timeConditionsSatisfiable(conditions) {
     return false;
 }
 
-export function summarizeDays(days) {
+function summarizeDays(days) {
     const sorted = [...new Set(Array.isArray(days) ? days : [])].sort((a, b) => a - b);
     if (!sorted.length) return 'no days';
     if (sorted.length === 7) return 'every day';
@@ -76,9 +76,9 @@ export function describeCondition(condition) {
         case 'time':
             return `Time (${condition.time || '--:--'}, ${summarizeDays(condition.days)})`;
         case 'time_range':
-            return `Time range (${condition.startTime || '--:--'}–${condition.endTime || '--:--'}, ${summarizeDays(condition.days)})`;
+            return `Time range (${condition.startTime || '--:--'} to ${condition.endTime || '--:--'}, ${summarizeDays(condition.days)})`;
         case 'url': {
-            const pattern = stripProtocol(condition.url) || '…';
+            const pattern = stripProtocol(condition.url) || 'any URL';
             if (condition.matchType === 'exact') return `URL match (exactly ${pattern})`;
             if (condition.matchType === 'startsWith') return `URL match (starts with ${pattern})`;
             return `URL match (${pattern})`;
@@ -88,7 +88,7 @@ export function describeCondition(condition) {
     }
 }
 
-export const describeTrigger = (trigger) =>
+const describeTrigger = (trigger) =>
     getConditions(trigger).map(describeCondition).join(' AND ');
 
 const ALARM_PREFIX = 'rule_';

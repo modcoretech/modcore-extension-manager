@@ -1,0 +1,215 @@
+/* App-level patterns shared by the extension pages. Built from modUI tokens only. */
+
+/* ---------- Extra button variants ---------- */
+.btn-ghost { background: transparent; color: var(--text-secondary); }
+.btn-ghost:hover:not(:disabled) { background: var(--bg-quaternary); color: var(--text-primary); }
+.btn-ghost:active:not(:disabled) { opacity: 0.7; }
+
+.link-btn {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font-size: 13px;
+    transition: opacity var(--ease);
+}
+.link-btn:hover { opacity: 0.75; }
+
+/* ---------- Page shell: sidebar + content ---------- */
+.shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; }
+
+.sidebar {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+    height: 100vh;
+    padding: var(--space-5) var(--space-4);
+}
+.sidebar-title { padding: 0 var(--space-3); font-size: 20px; letter-spacing: -0.02em; }
+
+.nav { display: flex; flex-direction: column; gap: var(--space-1); }
+.nav-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    height: var(--control-md);
+    padding: 0 var(--space-3);
+    border: 0;
+    border-radius: var(--radius);
+    background: none;
+    color: var(--text-secondary);
+    font-size: 14px;
+    text-align: left;
+    transition: background-color var(--ease), color var(--ease);
+}
+.nav-item:hover { background: var(--bg-quaternary); color: var(--text-primary); opacity: 1; }
+.nav-item[aria-current="page"] { background: var(--bg-quaternary); color: var(--text-primary); }
+
+.content { min-width: 0; padding: var(--space-7) var(--space-6) var(--space-8); }
+.column { max-width: 780px; margin-inline: auto; }
+.column-wide { max-width: 1040px; margin-inline: auto; }
+
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-6); }
+.page-title { font-size: 36px; line-height: 1.1; letter-spacing: -0.035em; }
+.page-sub { margin-top: var(--space-2); color: var(--text-secondary); font-size: 16px; }
+.section + .section { margin-top: var(--space-8); }
+.section-head { margin-bottom: var(--space-4); }
+.section-title { font-size: 24px; line-height: 1.2; letter-spacing: -0.03em; }
+.section-sub { margin-top: var(--space-1); color: var(--text-secondary); font-size: 14px; }
+
+@media (max-width: 720px) {
+    .shell { grid-template-columns: minmax(0, 1fr); }
+    .sidebar { position: static; flex-direction: row; flex-wrap: wrap; align-items: center; height: auto; padding: var(--space-4); }
+    .nav { flex-direction: row; flex-wrap: wrap; }
+    .content { padding: var(--space-5) var(--space-4) var(--space-7); }
+    .page-title { font-size: 28px; }
+    .page-head { flex-wrap: wrap; }
+}
+
+/* ---------- Status bar (Status.bar) ---------- */
+.status-bar { position: fixed; top: var(--space-3); left: var(--space-3); right: var(--space-3); z-index: 1100; align-items: center; box-shadow: var(--shadow); background: var(--bg-secondary); }
+.status-bar-text { flex: 1 1 auto; color: var(--danger); }
+
+/* ---------- Badges ---------- */
+.badge-danger { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
+
+
+/* ---------- Empty state, busy overlay ---------- */
+.empty { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-8) var(--space-5); color: var(--text-secondary); text-align: center; }
+.empty > .icon { width: 32px; height: 32px; color: var(--text-tertiary); }
+.empty-title { color: var(--text-primary); font-size: 18px; }
+.empty-text { max-width: 420px; font-size: 14px; }
+.empty-compact { padding: var(--space-6) var(--space-5); }
+
+.busy {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: color-mix(in srgb, var(--bg-primary) 72%, transparent);
+    backdrop-filter: blur(6px);
+}
+.busy-card { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4) var(--space-5); border-radius: var(--radius); background: var(--bg-secondary); box-shadow: var(--shadow); font-size: 14px; }
+
+.loading-row { display: flex; align-items: center; justify-content: center; gap: var(--space-2); padding: var(--space-5); color: var(--text-secondary); font-size: 14px; }
+
+/* ---------- Menus (popover and dialog) ---------- */
+.menu {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: auto;
+    bottom: auto;
+    min-width: 180px;
+    max-width: 280px;
+    max-height: 320px;
+    margin: 0;
+    padding: var(--space-2);
+    border: 0;
+    border-radius: var(--radius);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    box-shadow: var(--shadow);
+    overflow-y: auto;
+    z-index: 1000;
+}
+.menu:popover-open, dialog.menu[open] { display: flex; flex-direction: column; gap: 2px; }
+.menu::backdrop { background: transparent; }
+
+.menu-item {
+    display: flex;
+    justify-content: flex-start;
+    align-items: center;
+    gap: var(--space-3);
+    width: 100%;
+    height: var(--control-sm);
+    padding: 0 var(--space-3);
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 14px;
+    text-align: left;
+    transition: background-color var(--ease);
+}
+.menu-item:hover { background: var(--bg-quaternary); }
+.menu-item .icon { color: var(--text-secondary); }
+.menu-item > span:not(.icon) { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-note { padding: var(--space-2) var(--space-3); color: var(--text-secondary); font-size: 14px; text-align: center; }
+
+/* ---------- Side sheet (dialog docked right) ---------- */
+.sheet {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: 400px;
+    max-width: 100%;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius) 0 0 var(--radius);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    box-shadow: var(--shadow);
+}
+.sheet:focus { outline: none; }
+.sheet[open] { display: flex; flex-direction: column; }
+.sheet::backdrop { background: color-mix(in srgb, var(--bg-primary) 72%, transparent); backdrop-filter: blur(6px); }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-5); }
+.sheet-body { flex: 1 1 auto; min-height: 0; padding: 0 var(--space-5) var(--space-5); overflow-y: auto; }
+.sheet-foot { display: flex; justify-content: flex-end; gap: var(--space-2); padding: var(--space-4) var(--space-5); }
+.sheet-view { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.sheet-view[hidden] { display: none; }
+
+.filter-group { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; border: 0; }
+.filter-group + .filter-group { margin-top: var(--space-5); }
+.filter-title { margin-bottom: var(--space-3); color: var(--text-secondary); font-size: 14px; }
+.filter-head { display: flex; align-items: center; justify-content: space-between; }
+.filter-head .filter-title { margin-bottom: 0; }
+
+/* ---------- Key/value rows ---------- */
+.kv { display: flex; flex-direction: column; gap: var(--space-3); }
+.kv-row { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: var(--space-3); font-size: 14px; }
+.kv-label { color: var(--text-secondary); }
+.kv-value { min-width: 0; overflow-wrap: anywhere; }
+.kv-value.mono { font-family: var(--font-mono); font-size: 13px; }
+
+/* ---------- Counters ---------- */
+.count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: var(--radius);
+    background: var(--bg-quaternary);
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: 11px;
+}
+
+/* ---------- Row flash after an action ---------- */
+@keyframes flash { from { background: var(--bg-quaternary); } }
+.flash { animation: flash 700ms ease-out; }
+
+/* ---------- Extension icon: no background, so logos look natural ---------- */
+.ext-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px; color: var(--text-secondary); }
+.ext-icon img { width: 100%; height: 100%; object-fit: contain; }
+.ext-icon .icon { width: 72%; height: 72%; }
+.ext-icon-lg { width: 48px; height: 48px; }
+
+/* ---------- Feedback dialog (report.js) ---------- */
+.report-modal { max-width: 460px; }
+.report-body { display: flex; flex-direction: column; gap: var(--space-5); }
+.report-group { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; margin: 0; padding: 0; border: 0; }
+.report-group > legend { float: left; width: 100%; margin-bottom: var(--space-1); }
+.report-group > legend + * { clear: both; }
+.report-hint { margin-left: 32px; }
+.kv-value code { overflow-wrap: anywhere; }

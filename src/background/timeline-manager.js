@@ -7,14 +7,14 @@ const area = () => chrome.storage.session ?? chrome.storage.local;
 
 export const newSessionId = () => `session_${crypto.randomUUID()}`;
 
-export async function markCause(extensionIds, cause) {
+async function markCause(extensionIds, cause) {
     const expires = Date.now() + TTL_MS;
     await area().set(Object.fromEntries(
         extensionIds.map(id => [KEY_PREFIX + id, { cause, expires }])
     ));
 }
 
-export async function takeCause(extensionId) {
+async function takeCause(extensionId) {
     const key = KEY_PREFIX + extensionId;
     const entry = (await area().get(key))[key];
     if (!entry) return null;
@@ -53,9 +53,8 @@ const SYSTEM_EVENTS = new Set(['updated', 'permissions_updated']);
 
 const SETTINGS_SCHEMA = Object.freeze({
     trackingEnabled: { type: 'boolean', default: false },
-    groupSessions:   { type: 'boolean', default: true },
     sortOrder:       { type: 'enum', default: 'desc', values: ['desc', 'asc', 'group', 'type'] },
-    logsPerPage:     { type: 'int', default: 25, min: 5, max: 500 },
+    logsPerPage:     { type: 'int', default: 50, min: 5, max: 500 },
     pruneDays:       { type: 'int', default: 90, min: 1, max: 3650 },
     recordLimit:     { type: 'int', default: 1000, min: 100, max: 10000 },
 });
@@ -75,7 +74,7 @@ const serialize = (task) => {
 
 const clampDetails = (d) => {
     if (typeof d !== 'string') return '';
-    return d.length > MAX_DETAILS ? `${d.slice(0, MAX_DETAILS - 1)}…` : d;
+    return d.length > MAX_DETAILS ? `${d.slice(0, MAX_DETAILS - 3)}...` : d;
 };
 
 const clampInt = (value, min, max, fallback) => {

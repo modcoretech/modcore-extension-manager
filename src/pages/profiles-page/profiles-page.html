@@ -3,195 +3,129 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Profiles</title>
-    <meta name="color-scheme" content="light dark">
-    <link rel="stylesheet" href="../../shared/styles/main.css">
+    <title>Profiles | modcore Extension Manager</title>
+    <meta name="description" content="Create profiles that switch sets of extensions on and off.">
+    <link rel="stylesheet" href="../../shared/css/modui.css">
+    <link rel="stylesheet" href="../../shared/css/app.css">
     <link rel="stylesheet" href="profiles-page.css">
 </head>
 <body>
-    <a href="#main-content" class="skip-link">Skip to main content</a>
-
-    <div class="page-container">
-        <header class="page-header">
-            <h1>Manage Profiles</h1>
+    <main class="content column-wide">
+        <header class="page-head">
+            <div>
+                <h1 class="page-title">Profiles</h1>
+                <p class="page-sub" id="profiles-summary">Switch between sets of enabled extensions with one click.</p>
+            </div>
+            <button id="new-profile-btn" class="btn btn-primary" type="button" aria-haspopup="menu" aria-controls="new-menu">
+                <span class="icon icon-sm i-plus" aria-hidden="true"></span>New profile
+            </button>
         </header>
 
-        <div id="aria-live-region" class="sr-only" aria-live="polite" aria-atomic="true"></div>
-
-        <div id="loading-indicator" class="loading-indicator" hidden role="status">
-            <img src="../../shared/assets/icons/svg/loading.svg" alt="" class="spinner" aria-hidden="true">
-            <span>Loading profiles…</span>
+        <div id="loading-indicator" class="loading-row" hidden role="status">
+            <span class="spinner" aria-hidden="true"></span>
+            <span>Loading profiles</span>
         </div>
 
-        <!-- Main view -->
-        <div id="main-view" class="main-layout">
-            <aside class="page-sidebar">
-                <section class="section-card" id="profile-creation-section">
-                    <h2>Create New Profile</h2>
-                    <div class="create-profile-row">
-                        <input type="text" id="new-profile-name" placeholder="Enter profile name…"
-                               aria-label="Name for your new extension profile" aria-describedby="create-profile-hint"
-                               maxlength="50" autocomplete="off">
-                        <button id="add-profile-btn" type="button" class="button-small button-primary" title="Add New Profile" aria-label="Add new profile">
-                            <img src="../../shared/assets/icons/svg/plus.svg" alt="" aria-hidden="true"> Add
-                        </button>
-                    </div>
-                    <p class="hint-text" id="create-profile-hint">Profiles let you switch between sets of enabled/disabled extensions for different workflows.</p>
-                    <div class="secondary-actions">
-                        <button id="create-from-state-btn" type="button" class="button-small" title="Create a new profile that mirrors the current state of your extensions.">
-                            <img src="../../shared/assets/icons/svg/current.svg" alt="" aria-hidden="true"> From Current State
-                        </button>
-                    </div>
-                </section>
-
-                <section class="section-card" id="profile-stats-section">
-                    <h2>Overview</h2>
-                    <div class="stats-grid">
-                        <div class="stat-item"><span class="stat-number" id="stat-total">0</span><span class="stat-label">Total</span></div>
-                        <div class="stat-item"><span class="stat-number" id="stat-with-shortcut">0</span><span class="stat-label">Shortcuts</span></div>
-                    </div>
-                </section>
+        <div id="layout" class="layout" hidden>
+            <aside class="plist" aria-label="Profiles">
+                <div class="input-wrap">
+                    <span class="icon i-search" aria-hidden="true"></span>
+                    <input type="search" id="profile-search" class="input" placeholder="Search profiles" aria-label="Search profiles" autocomplete="off">
+                </div>
+                <ul id="profile-list" class="plist-items" role="list"></ul>
+                <p id="no-results" class="hint plist-note" hidden>No profiles match your search.</p>
             </aside>
 
-            <div class="page-main" id="main-content">
-                <section class="section-card" id="profile-list-section">
-                    <div class="section-card-header">
-                        <h2>Your Profiles</h2>
-                        <div class="section-card-header-actions">
-                            <div class="search-input-wrap profile-search-wrap">
-                                <input type="text" id="profile-search-input" placeholder="Search profiles…" aria-label="Search profiles by name" autocomplete="off">
-                                <button id="clear-search-btn" class="button-small icon-only search-clear-btn" type="button" aria-label="Clear search" title="Clear search">
-                                    <img src="../../shared/assets/icons/svg/close.svg" alt="" aria-hidden="true">
-                                </button>
-                            </div>
-                        </div>
+            <section id="editor" class="editor" aria-label="Edit profile" hidden>
+                <div class="editor-top">
+                    <div class="field editor-name">
+                        <label class="label" for="profile-name">Name</label>
+                        <input type="text" id="profile-name" class="input" maxlength="50" autocomplete="off">
                     </div>
-                    <div id="profile-list-toolbar" class="profile-list-toolbar" hidden>
-                        <label>
-                            <input type="checkbox" id="select-all-profiles-checkbox" title="Select / deselect all profiles" aria-label="Select all profiles" aria-controls="profile-management-list">
-                            <span>Select All</span>
-                        </label>
-                        <button id="modal-bulk-delete-profiles-btn" type="button" class="button-small button-danger bulk-delete-btn" title="Delete selected profiles" disabled>
-                            <img src="../../shared/assets/icons/svg/trash.svg" alt="" aria-hidden="true"> Delete Selected
+                    <div class="editor-actions">
+                        <button id="apply-btn" type="button" class="btn btn-secondary">Apply</button>
+                        <button id="duplicate-btn" type="button" class="btn btn-ghost btn-icon" aria-label="Duplicate profile" title="Duplicate profile">
+                            <span class="icon i-copy" aria-hidden="true"></span>
+                        </button>
+                        <button id="delete-btn" type="button" class="btn btn-ghost btn-icon" aria-label="Delete profile" title="Delete profile">
+                            <span class="icon i-trash" aria-hidden="true"></span>
                         </button>
                     </div>
-                    <ul id="profile-management-list" role="list" aria-label="Your profiles"></ul>
-                    <div id="no-profiles-msg" class="no-profiles-message" hidden role="status">
-                        <img src="../../shared/assets/icons/svg/profiles.svg" alt="" class="empty-state-icon" aria-hidden="true">
-                        <p>No profiles yet</p>
-                        <p class="hint-text">Create your first profile using the form on the left to get started.</p>
+                </div>
+
+                <div class="field">
+                    <label class="label" for="profile-shortcut">Keyboard shortcut</label>
+                    <div class="shortcut-row">
+                        <input type="text" id="profile-shortcut" class="input t-mono" placeholder="Not set" readonly>
+                        <button id="record-btn" type="button" class="btn btn-secondary" aria-pressed="false">Record</button>
+                        <button id="clear-shortcut-btn" type="button" class="btn btn-ghost btn-icon" aria-label="Clear shortcut" title="Clear shortcut">
+                            <span class="icon i-trash" aria-hidden="true"></span>
+                        </button>
                     </div>
-                    <div id="no-search-results-msg" class="no-profiles-message" hidden role="status">
-                        <img src="../../shared/assets/icons/svg/search-off.svg" alt="" class="empty-state-icon" aria-hidden="true">
-                        <p>No profiles match your search</p>
-                        <button id="clear-search-btn-alt" type="button" class="button-small">Clear Search</button>
-                    </div>
-                </section>
-            </div>
-        </div>
+                    <p id="shortcut-hint" class="hint">Works inside modcore Extension Manager. Use Ctrl or Alt with Shift and a letter or number.</p>
+                </div>
 
-        <!-- Profile configuration -->
-        <section id="profile-config-section" hidden>
-            <div class="config-layout">
-                <aside class="config-sidebar">
-                    <div class="section-card">
-                        <div class="config-header-row">
-                            <h2 id="profile-config-title">Configure Profile</h2>
-                            <div id="config-dirty-indicator" class="dirty-indicator" hidden aria-hidden="true">
-                                <span class="dirty-dot" aria-hidden="true"></span><span>Unsaved</span>
-                            </div>
+                <div class="ext-section">
+                    <div class="ext-section-head">
+                        <div>
+                            <h2 class="section-title t-h4">Extensions</h2>
+                            <p id="ext-count" class="section-sub" role="status"></p>
                         </div>
-
-                        <div class="config-field">
-                            <label for="profile-config-name-input">Profile Name</label>
-                            <input type="text" id="profile-config-name-input" placeholder="Enter profile name" maxlength="50" autocomplete="off">
-                        </div>
-
-                        <div class="config-field">
-                            <label for="profile-config-shortcut-input">Keyboard Shortcut</label>
-                            <div class="shortcut-input-wrap">
-                                <input type="text" id="profile-config-shortcut-input" placeholder="Click Record to capture" maxlength="20" readonly>
-                                <button id="shortcut-record-btn" type="button" class="button-small shortcut-record-btn" title="Record keyboard shortcut" aria-pressed="false">
-                                    <img src="../../shared/assets/icons/svg/keyboard.svg" alt="" aria-hidden="true"> Record
-                                </button>
-                                <button id="shortcut-clear-btn" type="button" class="button-small icon-only" title="Clear shortcut" aria-label="Clear shortcut">
-                                    <img src="../../shared/assets/icons/svg/trash.svg" alt="" aria-hidden="true">
-                                </button>
-                            </div>
-                            <div class="shortcut-help" id="shortcut-help-text">
-                                <p>Press this shortcut inside modcore Extension Manager to instantly apply this profile.</p>
-                                <p>Must include <kbd>Ctrl</kbd> or <kbd>Alt</kbd> plus <kbd>Shift</kbd> and a letter or number.</p>
-                            </div>
-                            <span id="profile-config-shortcut-message" class="feedback-message" hidden role="status" aria-live="polite"></span>
-                        </div>
-
-                        <div class="config-actions-bar" style="border-top: none; margin-top: var(--space-2); padding-top: 0;">
-                            <button id="save-profile-config-btn" type="button" class="button-small button-primary" title="Save profile configuration">
-                                <img src="../../shared/assets/icons/svg/save.svg" alt="" aria-hidden="true"> Save
-                            </button>
-                            <button id="back-to-profiles-btn" type="button" class="button-small" title="Go back to profile list">
-                                <img src="../../shared/assets/icons/svg/arrow-left.svg" alt="" aria-hidden="true"> Back
-                            </button>
+                        <div class="inline">
+                            <button id="select-all-btn" type="button" class="link-btn">Select all</button>
+                            <button id="select-none-btn" type="button" class="link-btn">Select none</button>
                         </div>
                     </div>
-
-                    <div class="section-card config-summary-card">
-                        <h3>Profile Summary</h3>
-                        <div id="config-summary-content" class="config-summary"></div>
-                        <div id="config-empty-warning" class="feedback-message warning-message" hidden role="alert">
-                            This profile has no extensions configured.
-                        </div>
+                    <div class="input-wrap">
+                        <span class="icon i-search" aria-hidden="true"></span>
+                        <input type="search" id="ext-search" class="input" placeholder="Search extensions" aria-label="Search extensions" autocomplete="off">
                     </div>
-                </aside>
+                    <p class="hint">Checked extensions are turned on when you apply this profile. Unchecked ones are turned off.</p>
+                    <div id="ext-list" class="ext-rows" role="list"></div>
+                    <p id="ext-empty" class="hint plist-note" hidden>No extensions match your search.</p>
+                </div>
 
-                <div class="config-main">
-                    <div class="section-card">
-                        <div class="config-extensions-header">
-                            <h3>Extensions in this Profile</h3>
-                            <div class="config-extensions-actions">
-                                <button id="config-select-all-btn" class="button-small" type="button">Select All</button>
-                                <button id="config-select-none-btn" class="button-small" type="button">Select None</button>
-                            </div>
-                        </div>
-                        <div class="extension-search-wrap">
-                            <input type="text" id="profile-config-search" placeholder="Search extensions…" aria-label="Search extensions in profile" autocomplete="off">
-                        </div>
-                        <div class="profile-config-scroll" role="region" aria-label="Extension list">
-                            <div id="profile-config-extension-list" class="profile-config-extensions" role="list"></div>
-                        </div>
-                        <div class="config-no-results" hidden role="status">
-                            <p class="hint-text">No extensions match your search.</p>
-                        </div>
+                <div id="savebar" class="savebar" hidden>
+                    <span class="badge badge-accent badge-dot">Unsaved changes</span>
+                    <div class="inline">
+                        <button id="discard-btn" type="button" class="btn btn-secondary">Discard</button>
+                        <button id="save-btn" type="button" class="btn btn-primary">Save</button>
                     </div>
                 </div>
-            </div>
-        </section>
-    </div>
+            </section>
 
-    <div id="custom-confirm-modal" class="modal-overlay" hidden aria-hidden="true">
-        <div class="modal-content" role="alertdialog" aria-modal="true" aria-labelledby="custom-confirm-title" aria-describedby="custom-confirm-message">
-            <h3 id="custom-confirm-title">Confirm</h3>
-            <p id="custom-confirm-message">Are you sure?</p>
-            <div class="dialog-actions">
-                <button id="custom-confirm-no" type="button" class="button-small">Cancel</button>
-                <button id="custom-confirm-yes" type="button" class="button-small button-danger">Confirm</button>
+            <div id="editor-empty" class="empty editor-empty" hidden>
+                <span class="icon i-profiles" aria-hidden="true"></span>
+                <p class="empty-title">No profiles yet</p>
+                <p class="empty-text">A profile is a saved set of extensions to turn on or off. Create one from your current setup to get started.</p>
+                <button id="empty-create-btn" type="button" class="btn btn-primary">Create from current state</button>
             </div>
         </div>
+    </main>
+
+    <div id="new-menu" class="menu" popover="auto" role="menu" aria-label="New profile">
+        <button type="button" class="menu-item" role="menuitem" data-new="current">
+            <span class="icon i-current" aria-hidden="true"></span><span>From current state</span>
+        </button>
+        <button type="button" class="menu-item" role="menuitem" data-new="empty">
+            <span class="icon i-plus" aria-hidden="true"></span><span>Empty profile</span>
+        </button>
     </div>
 
-    <div id="custom-prompt-modal" class="modal-overlay" hidden aria-hidden="true">
-        <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="custom-prompt-title" aria-describedby="custom-prompt-message">
-            <h3 id="custom-prompt-title">Input Required</h3>
-            <p id="custom-prompt-message">Please enter a value:</p>
-            <input type="text" id="custom-prompt-input" placeholder="Type here…" aria-label="Input value" maxlength="50" autocomplete="off">
-            <div class="dialog-actions">
-                <button id="custom-prompt-cancel" type="button" class="button-small">Cancel</button>
-                <button id="custom-prompt-ok" type="button" class="button-small button-primary">OK</button>
-            </div>
+
+    <dialog id="prompt-dialog" class="modal" aria-labelledby="prompt-title" aria-describedby="prompt-message">
+        <h3 class="card-title" id="prompt-title">Name your profile</h3>
+        <p class="card-text dialog-message" id="prompt-message"></p>
+        <input type="text" id="prompt-input" class="input" aria-label="Profile name" maxlength="50" autocomplete="off">
+        <p id="prompt-error" class="field-error" role="alert" hidden></p>
+        <div class="modal-actions">
+            <button id="prompt-cancel" type="button" class="btn btn-secondary">Cancel</button>
+            <button id="prompt-ok" type="button" class="btn btn-primary">Create</button>
         </div>
-    </div>
+    </dialog>
 
     <script src="../../shared/vendor/fuze.js"></script>
+    <script src="../../shared/js/ui.js"></script>
     <script src="../../shared/modcore-status.js"></script>
     <script type="module" src="profiles-page.js"></script>
 </body>

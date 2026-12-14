@@ -3,254 +3,218 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>modcore Timeline | modcore EM</title>
-    <meta name="description" content="Review and manage the activity of your browser extensions.">
-    <meta name="color-scheme" content="light dark">
-    <link rel="stylesheet" href="../../shared/styles/main.css">
+    <title>Timeline | modcore Extension Manager</title>
+    <meta name="description" content="Review the activity of your browser extensions.">
+    <link rel="stylesheet" href="../../shared/css/modui.css">
+    <link rel="stylesheet" href="../../shared/css/app.css">
     <link rel="stylesheet" href="timeline.css">
 </head>
 <body>
-    <div class="page-wrapper">
+    <div class="shell">
         <aside class="sidebar">
-            <header class="sidebar-header">
-                <h1 class="sidebar-title">modcore Timeline</h1>
-            </header>
-            <nav class="sidebar-nav" aria-label="Timeline sections">
-                <ul>
-                    <li>
-                        <button type="button" class="sidebar-button active" data-panel-target="panel-history" aria-current="page" aria-controls="panel-history">
-                            <span class="icon icon-list" aria-hidden="true"></span>
-                            <span>Timeline</span>
-                        </button>
-                    </li>
-                    <li>
-                        <button type="button" class="sidebar-button" data-panel-target="panel-settings" aria-controls="panel-settings">
-                            <span class="icon icon-settings" aria-hidden="true"></span>
-                            <span>Settings</span>
-                        </button>
-                    </li>
-                    <li>
-                        <a href="https://sites.google.com/view/modcore-em-help/manage-extensions/extension-activity-log-page" target="_blank" rel="noopener" class="sidebar-button">
-                            <span class="icon icon-help" aria-hidden="true"></span>
-                            <span>Help</span>
-                        </a>
-                    </li>
-                </ul>
+            <h1 class="sidebar-title">Timeline</h1>
+            <nav class="nav" aria-label="Timeline sections">
+                <button type="button" class="nav-item" data-panel-target="panel-history" aria-current="page" aria-controls="panel-history">Activity</button>
+                <button type="button" class="nav-item" data-panel-target="panel-settings" aria-controls="panel-settings">Settings</button>
+                <a href="https://sites.google.com/view/modcore-em-help/manage-extensions/extension-activity-log-page" target="_blank" rel="noopener" class="nav-item">Help</a>
             </nav>
-            <footer class="sidebar-footer">
-                <p>&copy; <span id="current-year">2026</span> modcore</p>
-            </footer>
         </aside>
 
-        <main class="content-area">
-            <section id="panel-history" class="content-panel" aria-labelledby="history-panel-title">
-                <header class="panel-header">
-                    <h2 id="history-panel-title">Extension Activity</h2>
-                    <p>What changed, when, and why: installs, updates, permission changes, and enable/disable events.</p>
+        <main class="content">
+            <section id="panel-history" class="column" aria-labelledby="history-panel-title">
+                <header class="page-head">
+                    <div>
+                        <h2 id="history-panel-title" class="page-title">Activity</h2>
+                        <p class="page-sub">What changed, when and why: installs, updates, permission changes and enable or disable events.</p>
+                    </div>
                 </header>
 
-                <div class="panel-content">
-                    <p id="tracking-off-notice" class="notice" hidden>
-                        <span>Timeline is turned off, so new activity isn&rsquo;t being recorded.</span>
-                        <button type="button" id="enable-tracking-btn" class="btn small">Turn on</button>
-                    </p>
-
-                    <div class="history-controls">
-                        <div class="history-search">
-                            <span class="icon icon-search" aria-hidden="true"></span>
-                            <input type="search" id="search-input" class="text-input"
-                                   placeholder="Search name, ID, cause, or details  ( / )"
-                                   aria-label="Search extension activity"
-                                   autocomplete="off" spellcheck="false">
-                        </div>
-                        <button type="button" id="filter-toggle-btn" class="btn secondary">
-                            <span class="icon icon-filter" aria-hidden="true"></span>
-                            <span>Filter</span>
-                            <span id="filter-count" class="filter-count" hidden></span>
-                        </button>
-                    </div>
-
-                    <div id="history-list" class="history-list"></div>
-
-                    <div id="empty-state" class="empty-state" hidden>
-                        <span class="icon icon-search-off" aria-hidden="true"></span>
-                        <p id="empty-title" class="empty-title"></p>
-                        <p id="empty-hint" class="text-secondary"></p>
-                        <button type="button" id="empty-clear-btn" class="btn secondary" hidden>Clear search &amp; filters</button>
-                    </div>
-
-                    <nav id="pagination-controls" class="pagination-controls" aria-label="Pagination" hidden>
-                        <button type="button" id="prev-page-btn" class="btn tertiary">
-                            <span class="icon icon-arrow-left" aria-hidden="true"></span> Previous
-                        </button>
-                        <span id="page-info" class="page-info"></span>
-                        <button type="button" id="next-page-btn" class="btn tertiary">
-                            Next <span class="icon icon-arrow-right" aria-hidden="true"></span>
-                        </button>
-                    </nav>
+                <div id="tracking-off-notice" class="alert alert-info notice" hidden>
+                    <span class="icon i-info" aria-hidden="true"></span>
+                    <div class="alert-text">Timeline is turned off, so new activity is not being recorded.</div>
+                    <button type="button" id="enable-tracking-btn" class="btn btn-secondary btn-sm">Turn on</button>
                 </div>
+
+                <div class="toolbar">
+                    <div class="input-wrap">
+                        <span class="icon i-search" aria-hidden="true"></span>
+                        <input type="search" id="search-input" class="input" placeholder="Search name, ID, cause or details" aria-label="Search extension activity" autocomplete="off" spellcheck="false">
+                    </div>
+                    <button type="button" id="filter-toggle-btn" class="btn btn-secondary">
+                        <span class="icon i-filter" aria-hidden="true"></span>
+                        <span>Filter</span>
+                        <span id="filter-count" class="count" hidden></span>
+                    </button>
+                </div>
+
+                <div id="history-list" class="history-list"></div>
+
+                <div id="empty-state" class="empty" hidden>
+                    <span class="icon i-search-off" aria-hidden="true"></span>
+                    <p id="empty-title" class="empty-title"></p>
+                    <p id="empty-hint" class="empty-text"></p>
+                    <button type="button" id="empty-clear-btn" class="btn btn-secondary" hidden>Clear search and filters</button>
+                </div>
+
+                <nav id="pagination-controls" class="pagination" aria-label="Pagination" hidden>
+                    <button type="button" id="prev-page-btn" class="btn btn-secondary btn-sm">
+                        <span class="icon icon-sm i-arrow-left" aria-hidden="true"></span> Previous
+                    </button>
+                    <span id="page-info" class="t-sm text-secondary"></span>
+                    <button type="button" id="next-page-btn" class="btn btn-secondary btn-sm">
+                        Next <span class="icon icon-sm i-arrow-right" aria-hidden="true"></span>
+                    </button>
+                </nav>
             </section>
 
-            <section id="panel-settings" class="content-panel" aria-labelledby="settings-panel-title" hidden>
-                <header class="panel-header">
-                    <h2 id="settings-panel-title">Timeline Settings</h2>
-                    <p>Changes are saved automatically.</p>
+            <section id="panel-settings" class="column" aria-labelledby="settings-panel-title" hidden>
+                <header class="page-head">
+                    <div>
+                        <h2 id="settings-panel-title" class="page-title">Settings</h2>
+                        <p class="page-sub">Changes are saved automatically. <span id="settings-saved-indicator" role="status"></span></p>
+                    </div>
                 </header>
 
-                <div class="panel-content">
-                    <fieldset class="content-section settings-fieldset">
-                        <legend class="section-title small-title">Tracking</legend>
-                        <div class="setting-item">
-                            <div class="setting-label">
-                                <label for="tracking-enabled-toggle"><strong>Record extension activity</strong></label>
-                                <p class="text-secondary" id="tracking-enabled-desc">
-                                    Log installs, updates, enables, disables, and permission changes, along with what caused each one.
-                                    <a href="https://sites.google.com/view/modcore-em-help/manage-extensions/extension-activity-log-page" target="_blank" rel="noopener">Learn more</a>
-                                </p>
+                <div class="stack">
+                    <section class="settings-group" aria-label="Tracking">
+                        <h3 class="card-title">Tracking</h3>
+                        <div class="setting">
+                            <div class="setting-text">
+                                <label for="tracking-enabled-toggle" class="label">Record extension activity</label>
+                                <p class="hint" id="tracking-enabled-desc">Log installs, updates, enables, disables and permission changes, with what caused each one.
+                                    <a href="https://sites.google.com/view/modcore-em-help/manage-extensions/extension-activity-log-page" target="_blank" rel="noopener">Learn more</a></p>
                             </div>
-                            <input type="checkbox" role="switch" id="tracking-enabled-toggle" class="toggle-switch" aria-describedby="tracking-enabled-desc">
+                            <label class="choice switch"><input type="checkbox" role="switch" id="tracking-enabled-toggle" aria-describedby="tracking-enabled-desc"></label>
                         </div>
-                    </fieldset>
+                    </section>
 
-                    <fieldset class="content-section settings-fieldset">
-                        <legend class="section-title small-title">Display</legend>
-                        <div class="setting-item">
-                            <div class="setting-label">
-                                <label for="group-sessions-toggle"><strong>Group related changes</strong></label>
-                                <p class="text-secondary" id="group-sessions-desc">Collapse changes made by one automation or profile run into a single entry. Applies to the newest and oldest first views.</p>
+                    <section class="settings-group" aria-label="Display">
+                        <h3 class="card-title">Display</h3>
+                        <div class="setting">
+                            <div class="setting-text">
+                                <label for="sort-order-select" class="label">Sort and group</label>
+                                <p class="hint" id="sort-order-desc">How events are ordered. Changes from one automation or profile run are grouped together in the newest and oldest first views.</p>
                             </div>
-                            <input type="checkbox" role="switch" id="group-sessions-toggle" class="toggle-switch" aria-describedby="group-sessions-desc">
-                        </div>
-                        <div class="setting-item">
-                            <div class="setting-label">
-                                <label for="sort-order-select"><strong>Sort &amp; group</strong></label>
-                                <p class="text-secondary" id="sort-order-desc">How events are ordered and grouped in the list.</p>
+                            <div class="select-wrap setting-control">
+                                <select id="sort-order-select" class="select" aria-describedby="sort-order-desc">
+                                    <option value="desc">Newest first</option>
+                                    <option value="asc">Oldest first</option>
+                                    <option value="group">Group by extension</option>
+                                    <option value="type">Group by event type</option>
+                                </select>
+                                <span class="icon i-arrow-down" aria-hidden="true"></span>
                             </div>
-                            <select id="sort-order-select" class="select-input" aria-describedby="sort-order-desc">
-                                <option value="desc">Newest first</option>
-                                <option value="asc">Oldest first</option>
-                                <option value="group">Group by extension</option>
-                                <option value="type">Group by event type</option>
-                            </select>
                         </div>
-                        <div class="setting-item">
-                            <div class="setting-label">
-                                <label for="logs-per-page-input"><strong>Entries per page</strong></label>
-                                <p class="text-secondary" id="logs-per-page-desc">Between 5 and 500.</p>
+                        <div class="setting">
+                            <div class="setting-text">
+                                <label for="logs-per-page-input" class="label">Entries per page</label>
+                                <p class="hint" id="logs-per-page-desc">Between 5 and 500.</p>
                             </div>
-                            <input type="number" id="logs-per-page-input" class="text-input number-input" min="5" max="500" step="1" inputmode="numeric" aria-describedby="logs-per-page-desc">
+                            <input type="number" id="logs-per-page-input" class="input setting-control" min="5" max="500" step="1" inputmode="numeric" aria-describedby="logs-per-page-desc">
                         </div>
-                    </fieldset>
+                    </section>
 
-                    <fieldset class="content-section settings-fieldset">
-                        <legend class="section-title small-title">Storage</legend>
-                        <div class="setting-item">
-                            <div class="setting-label">
-                                <label for="record-limit-input"><strong>Record limit</strong></label>
-                                <p class="text-secondary" id="record-limit-desc">Maximum events to keep (100&ndash;10,000). The oldest are removed automatically when it&rsquo;s exceeded.</p>
+                    <section class="settings-group" aria-label="Storage">
+                        <h3 class="card-title">Storage</h3>
+                        <div class="setting">
+                            <div class="setting-text">
+                                <label for="record-limit-input" class="label">Record limit</label>
+                                <p class="hint" id="record-limit-desc">Maximum events to keep, from 100 to 10,000. The oldest are removed when it is exceeded.</p>
                             </div>
-                            <input type="number" id="record-limit-input" class="text-input number-input" min="100" max="10000" step="100" inputmode="numeric" aria-describedby="record-limit-desc">
+                            <input type="number" id="record-limit-input" class="input setting-control" min="100" max="10000" step="100" inputmode="numeric" aria-describedby="record-limit-desc">
                         </div>
-                        <div class="setting-item">
-                            <div class="setting-label">
-                                <label for="prune-days-input"><strong>Delete older than (days)</strong></label>
-                                <p class="text-secondary" id="prune-days-desc">Removes events older than this many days when you press Delete now.</p>
+                        <div class="setting">
+                            <div class="setting-text">
+                                <label for="prune-days-input" class="label">Delete older than (days)</label>
+                                <p class="hint" id="prune-days-desc">Removes events older than this many days when you press Delete now.</p>
                             </div>
-                            <div class="inline-controls">
-                                <input type="number" id="prune-days-input" class="text-input number-input" min="1" max="3650" step="1" inputmode="numeric" aria-describedby="prune-days-desc">
-                                <button type="button" id="prune-now-btn" class="btn secondary">Delete now</button>
+                            <div class="inline setting-control">
+                                <input type="number" id="prune-days-input" class="input" min="1" max="3650" step="1" inputmode="numeric" aria-describedby="prune-days-desc">
+                                <button type="button" id="prune-now-btn" class="btn btn-secondary">Delete now</button>
                             </div>
                         </div>
-                    </fieldset>
+                    </section>
 
-                    <fieldset class="content-section settings-fieldset">
-                        <legend class="section-title small-title">Data</legend>
-                        <div class="setting-item">
-                            <div class="setting-label">
-                                <strong>Remove uninstalled extensions</strong>
-                                <p class="text-secondary">Delete history for extensions that are no longer installed.</p>
+                    <section class="settings-group" aria-label="Data">
+                        <h3 class="card-title">Data</h3>
+                        <div class="setting">
+                            <div class="setting-text">
+                                <span class="label">Remove uninstalled extensions</span>
+                                <p class="hint">Delete history for extensions that are no longer installed.</p>
                             </div>
-                            <button type="button" id="prune-inactive-btn" class="btn secondary">
-                                <span class="icon icon-trash" aria-hidden="true"></span>
-                                <span>Remove</span>
-                            </button>
+                            <button type="button" id="prune-inactive-btn" class="btn btn-secondary">Remove</button>
                         </div>
-                        <div class="setting-item">
-                            <div class="setting-label">
-                                <strong>Clear all history</strong>
-                                <p class="text-secondary">Permanently delete every recorded event.</p>
+                        <div class="setting">
+                            <div class="setting-text">
+                                <span class="label">Clear all history</span>
+                                <p class="hint">Permanently delete every recorded event.</p>
                             </div>
-                            <button type="button" id="clear-all-btn" class="btn danger">
-                                <span class="icon icon-trash" aria-hidden="true"></span>
-                                <span>Clear all</span>
-                            </button>
+                            <button type="button" id="clear-all-btn" class="btn btn-secondary">Clear all</button>
                         </div>
-                    </fieldset>
+                    </section>
 
                     <div class="settings-actions">
-                        <span id="settings-saved-indicator" class="save-indicator" role="status"></span>
-                        <button type="button" id="reset-defaults-btn" class="btn tertiary">Reset to defaults</button>
+                        <button type="button" id="reset-defaults-btn" class="btn btn-secondary">Reset to defaults</button>
                     </div>
                 </div>
             </section>
         </main>
     </div>
 
-    <dialog id="side-panel" class="side-panel" closedby="any" aria-labelledby="side-panel-title">
-        <header class="side-panel-header">
-            <h3 id="side-panel-title">Filters</h3>
-            <button type="button" class="btn tertiary small" data-close-panel aria-label="Close panel">
-                <span class="icon icon-close" aria-hidden="true"></span>
+    <dialog id="side-panel" class="sheet" closedby="any" aria-labelledby="side-panel-title">
+        <div class="sheet-head">
+            <h3 id="side-panel-title" class="card-title">Filters</h3>
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" data-close-panel aria-label="Close panel">
+                <span class="icon i-close" aria-hidden="true"></span>
             </button>
-        </header>
+        </div>
 
-        <section id="filters-view" class="side-panel-view">
-            <div class="side-panel-body">
+        <section id="filters-view" class="sheet-view">
+            <div class="sheet-body">
                 <fieldset class="filter-group">
-                    <legend class="visually-hidden">Event types</legend>
-                    <div class="filter-group-header">
-                        <strong class="filter-title">Event types</strong>
-                        <div class="filter-quick-actions">
-                            <button type="button" id="select-all-filters-btn" class="btn tertiary small">All</button>
-                            <button type="button" id="select-none-filters-btn" class="btn tertiary small">None</button>
+                    <div class="filter-head">
+                        <legend class="filter-title">Event types</legend>
+                        <div class="inline">
+                            <button type="button" id="select-all-filters-btn" class="link-btn">All</button>
+                            <button type="button" id="select-none-filters-btn" class="link-btn">None</button>
                         </div>
                     </div>
-                    <div class="checkbox-group" id="event-type-filters"></div>
+                    <div class="filter-options" id="event-type-filters"></div>
                 </fieldset>
 
                 <fieldset class="filter-group">
                     <legend class="filter-title">Cause</legend>
-                    <div class="checkbox-group" id="cause-filters"></div>
+                    <div class="filter-options" id="cause-filters"></div>
                 </fieldset>
 
                 <fieldset class="filter-group">
                     <legend class="filter-title">Date range</legend>
-                    <div class="date-range-group">
-                        <label class="date-field">
-                            <span class="text-secondary">From</span>
-                            <input type="date" id="start-date-input" class="text-input">
-                        </label>
-                        <label class="date-field">
-                            <span class="text-secondary">To</span>
-                            <input type="date" id="end-date-input" class="text-input">
-                        </label>
+                    <div class="field">
+                        <label class="label" for="start-date-input">From</label>
+                        <input type="date" id="start-date-input" class="input">
+                    </div>
+                    <div class="field">
+                        <label class="label" for="end-date-input">To</label>
+                        <input type="date" id="end-date-input" class="input">
                     </div>
                 </fieldset>
             </div>
-            <footer class="side-panel-footer">
-                <button type="button" id="reset-filters-btn" class="btn tertiary">Reset all</button>
-            </footer>
+            <div class="sheet-foot">
+                <button type="button" id="reset-filters-btn" class="btn btn-secondary">Reset all</button>
+            </div>
         </section>
 
-        <section id="details-view" class="side-panel-view" hidden>
-            <div id="detail-content" class="side-panel-body"></div>
-            <footer class="side-panel-footer">
-                <button type="button" id="detail-filter-btn" class="btn secondary">Show all for this extension</button>
-                <button type="button" id="copy-detail-id-btn" class="btn secondary">Copy ID</button>
-            </footer>
+        <section id="details-view" class="sheet-view" hidden>
+            <div id="detail-content" class="sheet-body"></div>
+            <div class="sheet-foot">
+                <button type="button" id="detail-filter-btn" class="btn btn-secondary">Show all for this extension</button>
+                <button type="button" id="copy-detail-id-btn" class="btn btn-secondary">Copy ID</button>
+            </div>
         </section>
     </dialog>
 
+
+    <script src="../../shared/js/ui.js"></script>
     <script src="../../shared/modcore-status.js"></script>
     <script src="timeline.js"></script>
     <script src="../../shared/report.js"></script>

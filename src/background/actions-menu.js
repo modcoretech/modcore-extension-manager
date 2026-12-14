@@ -9,12 +9,12 @@
 // Action menu IDs
 // ==========================================================================
 
-export const MENU_ACTIONS     = 'modcoreActions';
-export const MENU_ENABLE_ALL  = 'modcoreActions_enableAll';
-export const MENU_DISABLE_ALL = 'modcoreActions_disableAll';
+const MENU_ACTIONS     = 'modcoreActions';
+const MENU_ENABLE_ALL  = 'modcoreActions_enableAll';
+const MENU_DISABLE_ALL = 'modcoreActions_disableAll';
 
 // Action-context CRX submenu (dynamically toggled per active tab URL)
-export const ACTION_MENU_CRX_FEATURES = 'crxFeatures_action';
+const ACTION_MENU_CRX_FEATURES = 'crxFeatures_action';
 export const ACTION_MENU_CRX_DOWNLOAD = 'crxDownload_action';
 export const ACTION_MENU_CRX_DOCS     = 'crxDocs_action';
 

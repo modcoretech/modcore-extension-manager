@@ -53,7 +53,7 @@ export async function loadProfileStore() {
     }
 }
 
-export async function saveProfileStore(store) {
+async function saveProfileStore(store) {
     try {
         if (!isPlainObject(store)) throw new Error('Invalid store object');
         await chrome.storage.local.set({
@@ -69,7 +69,7 @@ export async function saveProfileStore(store) {
     }
 }
 
-export const generateProfileId = () => `profile_${crypto.randomUUID()}`;
+const generateProfileId = () => `profile_${crypto.randomUUID()}`;
 
 export async function getOrderedProfileIds() {
     const { profiles, order } = await loadProfileStore();
@@ -146,10 +146,6 @@ export function deleteProfiles(profileIds) {
     });
 }
 
-export async function deleteProfile(profileId) {
-    return (await deleteProfiles([profileId])) > 0;
-}
-
 /** Case-insensitive name check, optionally ignoring one profile (for renames). */
 export async function isProfileNameTaken(name, excludeProfileId = null) {
     const wanted = String(name ?? '').trim().toLowerCase();
@@ -175,14 +171,6 @@ export function duplicateProfile(profileId) {
         store.order.splice(at >= 0 ? at + 1 : store.order.length, 0, id);
         await saveProfileStore(store);
         return id;
-    });
-}
-
-export function setProfileOrder(ids) {
-    return runInStorageLock(async () => {
-        const store = await loadProfileStore();
-        store.order = [...new Set(ids)].filter(id => Object.hasOwn(store.profiles, id));
-        await saveProfileStore(store);
     });
 }
 
@@ -234,7 +222,7 @@ export async function applyProfile(profileId, extensionMap, cause = null) {
         const { changed, errors, noChange, skipped } = counts;
         const skipNote = skipped ? `, ${skipped} skipped` : '';
         if (errors) status().error(`"${profile.name}" applied with ${errors} error(s)${skipNote}.`, 5000);
-        else if (changed) status().success(`"${profile.name}" applied – ${changed} changed, ${noChange} unchanged${skipNote}.`);
+        else if (changed) status().success(`"${profile.name}" applied, ${changed} changed, ${noChange} unchanged${skipNote}.`);
         else if (skipped) status().info(`"${profile.name}" had no changes needed. ${skipped} non-manageable extension(s) skipped.`);
         else status().info(`All extensions in "${profile.name}" were already in the desired state.`);
 
@@ -337,9 +325,3 @@ export function removeExtensionsFromAllProfiles(extensionIds) {
         }
     });
 }
-
-export const addExtensionToProfile = (extensionId, profileId, isEnabled = true) =>
-    extensionId ? assignExtensionsToProfile(new Set([extensionId]), profileId, isEnabled) : undefined;
-
-export const removeExtensionFromAllProfiles = extensionId =>
-    extensionId ? removeExtensionsFromAllProfiles(new Set([extensionId])) : undefined;

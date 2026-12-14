@@ -3,156 +3,132 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>modcore EM Popup</title>
-    <meta name="description" content="Manage your browser extensions with ease: enable, disable, group, and switch profiles.">
-    <meta name="color-scheme" content="light dark">
-    <link rel="stylesheet" href="../../shared/styles/main.css">
+    <title>modcore Extension Manager</title>
+    <meta name="description" content="Manage your browser extensions: enable, disable, pin and switch profiles.">
+    <link rel="stylesheet" href="../../shared/css/modui.css">
+    <link rel="stylesheet" href="../../shared/css/app.css">
     <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-    <div id="popup-container" class="popup-container">
-        <header class="popup-header">
-            <div class="title-group">
+    <div class="popup">
+        <header class="popup-head">
+            <div class="popup-title">
                 <h1>modcore Extension Manager</h1>
-                <button id="profile-switcher-btn" class="profile-switcher-btn" type="button"
+                <button id="profile-switcher-btn" class="btn btn-ghost btn-icon" type="button"
                         aria-label="Switch profile" aria-haspopup="menu" aria-expanded="false"
                         aria-controls="profile-switcher-popover" title="Switch profile">
-                    <img src="../../shared/assets/icons/svg/arrow-down.svg" alt="" aria-hidden="true">
+                    <span class="icon i-arrow-down" aria-hidden="true"></span>
                 </button>
             </div>
-            <nav class="header-icons" aria-label="Quick links">
-                <a href="../profiles-page/profiles-page.html" target="_blank" rel="noopener" class="header-icon-link"
-                   aria-label="Manage Profiles" title="Organize extensions into profiles for quick switching.">
-                    <img src="../../shared/assets/icons/svg/profiles.svg" alt="" aria-hidden="true">
+            <nav class="popup-nav" aria-label="Quick links">
+                <a href="../profiles-page/profiles-page.html" target="_blank" rel="noopener" class="btn btn-ghost btn-icon"
+                   aria-label="Profiles" title="Organize extensions into profiles for quick switching.">
+                    <span class="icon i-profiles" aria-hidden="true"></span>
                 </a>
-                <a href="../timeline/timeline.html" target="_blank" rel="noopener" class="header-icon-link"
-                   aria-label="modcore Timeline" title="View the history of extension changes and events in modcore Timeline.">
-                    <img src="../../shared/assets/icons/svg/calendar.svg" alt="" aria-hidden="true">
+                <a href="../timeline/timeline.html" target="_blank" rel="noopener" class="btn btn-ghost btn-icon"
+                   aria-label="Timeline" title="See the history of extension changes.">
+                    <span class="icon i-calendar" aria-hidden="true"></span>
                 </a>
-                <a href="../automations/automations.html" target="_blank" rel="noopener" class="header-icon-link"
-                   aria-label="Manage Automations" title="Set up automations to control extension behavior.">
-                    <img src="../../shared/assets/icons/svg/rules.svg" alt="" aria-hidden="true">
+                <a href="../automations/automations.html" target="_blank" rel="noopener" class="btn btn-ghost btn-icon"
+                   aria-label="Automations" title="Set up rules that enable or disable extensions for you.">
+                    <span class="icon i-rules" aria-hidden="true"></span>
                 </a>
-                <button id="help-modal-trigger" class="header-icon-btn" type="button"
-                        aria-label="Help and Quick Links" title="Get help, access resources, and learn more about modcore Extension Manager.">
-                    <img src="../../shared/assets/icons/svg/dots-circle1.svg" alt="" aria-hidden="true">
-                </button>
+                <a href="../snapshot/snapshot.html" target="_blank" rel="noopener" class="btn btn-ghost btn-icon"
+                   aria-label="More" title="More: backups, help and links.">
+                    <span class="icon i-dots-circle1" aria-hidden="true"></span>
+                </a>
             </nav>
         </header>
 
-        <div class="search-filters-row">
-            <div class="search-input-wrapper">
-                <input type="text" id="search-input" placeholder="Search name, description, ID…  ( / )"
-                       aria-label="Search extensions by name, description, or ID" autocomplete="off" spellcheck="false">
-                <button id="clear-search-btn" class="clear-search-btn" type="button" aria-label="Clear search" title="Clear search">
-                    <img src="../../shared/assets/icons/svg/close.svg" alt="" aria-hidden="true">
+        <div class="popup-search">
+            <div class="input-wrap">
+                <span class="icon i-search" aria-hidden="true"></span>
+                <input type="text" id="search-input" class="input" placeholder="Search extensions"
+                       aria-label="Search extensions by name, description or ID" autocomplete="off" spellcheck="false">
+                <button id="clear-search-btn" class="btn btn-ghost btn-icon input-end" type="button" aria-label="Clear search" hidden>
+                    <span class="icon i-close" aria-hidden="true"></span>
                 </button>
             </div>
-            <div class="filters-row">
-                <select id="status-filter" aria-label="Filter extensions" title="Filter by status or pinned state.">
+            <div class="select-wrap">
+                <select id="status-filter" class="select" aria-label="Filter extensions">
                     <option value="all">All</option>
                     <option value="enabled">Enabled</option>
                     <option value="disabled">Disabled</option>
                     <option value="pinned">Pinned</option>
                 </select>
+                <span class="icon i-arrow-down" aria-hidden="true"></span>
             </div>
         </div>
 
-        <div id="bulk-actions-container" class="bulk-actions-container" hidden>
-            <span id="selected-count" aria-live="polite">0 selected</span>
-            <button id="bulk-assign-action-btn" class="button-small" type="button"
-                    aria-haspopup="menu" aria-expanded="false" aria-controls="bulk-assign-dropdown-menu">Assign To…</button>
-            <button id="bulk-enable-button" class="button-small button-success" type="button" title="Enable all selected extensions.">
-                <img src="../../shared/assets/icons/svg/power.svg" alt="" aria-hidden="true"> Enable
-            </button>
-            <button id="bulk-disable-button" class="button-small button-danger" type="button" title="Disable all selected extensions.">
-                <img src="../../shared/assets/icons/svg/power.svg" alt="" aria-hidden="true"> Disable
-            </button>
+        <div id="bulk-actions-container" class="bulk" hidden>
+            <span id="selected-count" class="selected-count" aria-live="polite">0 selected</span>
+            <button id="bulk-assign-action-btn" class="btn btn-secondary" type="button"
+                    aria-haspopup="menu" aria-expanded="false" aria-controls="bulk-assign-dropdown-menu">Assign to</button>
+            <button id="bulk-enable-button" class="btn btn-secondary" type="button">Enable</button>
+            <button id="bulk-disable-button" class="btn btn-secondary" type="button">Disable</button>
         </div>
 
-        <div id="loading-indicator" class="loading-indicator" hidden role="status">
-            <img src="../../shared/assets/icons/svg/loading.svg" alt="" class="spinner" aria-hidden="true">
-            <span>Loading extensions…</span>
+        <div id="loading-indicator" class="loading-row" hidden role="status">
+            <span class="spinner" aria-hidden="true"></span>
+            <span>Loading extensions</span>
         </div>
 
-        <div id="extension-list-header" class="extension-list-header">
-            <input type="checkbox" id="select-all-checkbox" title="Select or deselect all visible extensions." aria-label="Select or deselect all visible extensions">
-            <span>Extension</span>
-            <span class="header-actions-label">Actions</span>
+        <div id="extension-list-header" class="list-head">
+            <label class="choice">
+                <input type="checkbox" id="select-all-checkbox">
+                <span class="text-secondary">Select all</span>
+            </label>
+            <span id="list-status" class="t-xs text-secondary" role="status" aria-live="polite"></span>
         </div>
-        <div id="extension-list" role="list" aria-label="Extensions"></div>
-        <div id="empty-state-message" class="no-extensions-message" hidden></div>
-        <div id="list-status" class="sr-only" role="status" aria-live="polite"></div>
+        <div id="extension-list" class="ext-list" role="list" aria-label="Extensions"></div>
+        <div id="empty-state-message" class="empty" hidden></div>
     </div>
 
     <template id="extension-row-template">
-        <div class="extension-item" role="listitem">
-            <input type="checkbox" class="extension-select-checkbox">
-            <img class="extension-icon" alt="" aria-hidden="true" loading="lazy" src="../../shared/assets/icons/svg/updatelogo.svg">
-            <div class="extension-details"><span class="extension-name"></span></div>
-            <div class="extension-actions">
-                <button class="toggle-button button-small" data-action="toggle" type="button">
-                    <img src="../../shared/assets/icons/svg/power.svg" alt="" aria-hidden="true">
-                    <span class="toggle-button-label">Enable</span>
+        <div class="ext-row" role="listitem">
+            <label class="choice"><input type="checkbox" class="ext-select"></label>
+            <span class="ext-icon"></span>
+            <span class="ext-name"></span>
+            <div class="ext-actions">
+                <button class="btn btn-secondary ext-toggle" data-action="toggle" type="button">Disable</button>
+                <button class="btn btn-ghost btn-icon" data-action="details" type="button">
+                    <span class="icon i-info" aria-hidden="true"></span>
                 </button>
-                <button class="details-button button-small icon-only" data-action="details" type="button">
-                    <img src="../../shared/assets/icons/svg/info.svg" alt="" aria-hidden="true">
-                </button>
-                <button class="more-button button-small icon-only" data-action="more" type="button" aria-haspopup="menu" aria-expanded="false">
-                    <img src="../../shared/assets/icons/svg/dots-circle1.svg" alt="" aria-hidden="true">
+                <button class="btn btn-ghost btn-icon more-button" data-action="more" type="button" aria-haspopup="menu" aria-expanded="false">
+                    <span class="icon i-dots-circle1" aria-hidden="true"></span>
                 </button>
             </div>
         </div>
     </template>
 
-    <!-- Menu popovers -->
-    <div id="profile-switcher-popover" class="menu-popover" popover="auto" role="menu" aria-label="Switch profile"></div>
-    <div id="bulk-assign-dropdown-menu" class="menu-popover" popover="auto" role="menu" aria-label="Assign to profile"></div>
-    <dialog id="extension-context-menu" class="context-menu" aria-label="Extension actions"></dialog>
+    <div id="profile-switcher-popover" class="menu" popover="auto" role="menu" aria-label="Switch profile"></div>
+    <div id="bulk-assign-dropdown-menu" class="menu" popover="auto" role="menu" aria-label="Assign to profile"></div>
+    <dialog id="extension-context-menu" class="menu" aria-label="Extension actions"></dialog>
 
     <dialog id="details-modal" class="modal details-modal" aria-labelledby="details-modal-title">
-        <button class="modal-close-button" type="button" aria-label="Close details" title="Close details">
-            <img src="../../shared/assets/icons/svg/close.svg" alt="" aria-hidden="true">
-        </button>
-        <div class="details-header">
-            <img class="details-icon" alt="" aria-hidden="true" src="../../shared/assets/icons/svg/updatelogo.svg">
-            <div class="details-header-text">
-                <h2 id="details-modal-title" class="details-title"></h2>
-                <span class="details-version"></span>
+        <div class="details-head">
+            <span class="ext-icon ext-icon-lg details-icon"></span>
+            <div class="details-head-text">
+                <h2 id="details-modal-title" class="t-h4"></h2>
+                <span class="details-version t-sm text-secondary"></span>
             </div>
+            <button class="btn btn-ghost btn-icon" type="button" data-modal-close aria-label="Close details">
+                <span class="icon i-close" aria-hidden="true"></span>
+            </button>
         </div>
-        <div class="details-tabs" role="tablist">
-            <button class="details-tab active" role="tab" type="button" data-tab="details"
-                    id="details-tab-details" aria-selected="true" aria-controls="details-panel-details">Details</button>
-            <button class="details-tab" role="tab" type="button" data-tab="permissions"
-                    id="details-tab-permissions" aria-selected="false" aria-controls="details-panel-permissions" tabindex="-1">Permissions</button>
+        <div data-tabs>
+            <div class="tabs" role="tablist" aria-label="Extension details">
+                <button class="tab" role="tab" id="details-tab-details" aria-selected="true" aria-controls="details-panel-details" type="button">Details</button>
+                <button class="tab" role="tab" id="details-tab-permissions" aria-selected="false" aria-controls="details-panel-permissions" tabindex="-1" type="button">Permissions</button>
+            </div>
+            <div class="tab-panel" id="details-panel-details" role="tabpanel" aria-labelledby="details-tab-details"></div>
+            <div class="tab-panel" id="details-panel-permissions" role="tabpanel" aria-labelledby="details-tab-permissions" hidden></div>
         </div>
-        <div class="details-tab-content" data-tab-content="details" role="tabpanel"
-             id="details-panel-details" aria-labelledby="details-tab-details"></div>
-        <div class="details-tab-content" data-tab-content="permissions" role="tabpanel"
-             id="details-panel-permissions" aria-labelledby="details-tab-permissions" hidden></div>
     </dialog>
 
-    <dialog id="help-modal" class="modal" aria-labelledby="help-modal-title">
-        <button class="modal-close-button" type="button" aria-label="Close help" title="Close help">
-            <img src="../../shared/assets/icons/svg/close.svg" alt="" aria-hidden="true">
-        </button>
-        <h2 id="help-modal-title">Help &amp; Quick Links</h2>
-        <div class="modal-section">
-            <p class="modal-hint">Thank you for using modcore Extension Manager! Here are some resources to help you.</p>
-            <ul class="help-links-list">
-                <li><a href="https://www.patreon.com/cw/modcore" target="_blank" rel="noopener noreferrer"><img src="../../shared/assets/icons/svg/star.svg" alt="" aria-hidden="true"><span>Support on Patreon</span></a></li>
-                <li><a href="https://github.com/modcoretech/modcore-extension-manager" target="_blank" rel="noopener noreferrer"><img src="../../shared/assets/icons/svg/code.svg" alt="" aria-hidden="true"><span>GitHub Repository</span></a></li>
-                <li><a href="https://github.com/modcoretech/modcore-extension-manager/releases" target="_blank" rel="noopener noreferrer"><img src="../../shared/assets/icons/svg/install.svg" alt="" aria-hidden="true"><span>GitHub Releases</span></a></li>
-                <li><a href="https://sites.google.com/view/modcore-em-help/general-information/contributions/documents" target="_blank" rel="noopener noreferrer"><img src="../../shared/assets/icons/svg/save.svg" alt="" aria-hidden="true"><span>Important Documents</span></a></li>
-            </ul>
-        </div>
-        <p class="subtle-hint modal-hint text-center" id="footer-info"></p>
-        <p class="subtle-hint modal-hint text-center"><a href="../snapshot/snapshot.html" target="_blank" rel="noopener">Backups on modcore Snapshot</a></p>
-        <p class="subtle-hint modal-hint text-center">Need more help? <a href="https://sites.google.com/view/modcore-em-help" target="_blank" rel="noopener noreferrer">Visit our help center</a>.</p>
-    </dialog>
 
     <script src="../../shared/vendor/fuze.js"></script>
+    <script src="../../shared/js/ui.js"></script>
     <script src="../../shared/report.js"></script>
     <script src="../../shared/modcore-status.js"></script>
     <script type="module" src="popup.js"></script>

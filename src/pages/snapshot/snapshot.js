@@ -11,43 +11,31 @@ document.addEventListener('DOMContentLoaded', () => {
         profiles: {
             name: 'Profiles',
             desc: 'Your saved profiles and their settings.',
-            icon: 'icon-profiles',
+            icon: 'profiles',
             keys: ['em_profiles'],
         },
         automations: {
             name: 'Automations',
             desc: 'Your automation rules and triggers.',
-            icon: 'icon-rules',
+            icon: 'rules',
             keys: ['rules'],
         },
         timeline: {
             name: 'Timeline',
             desc: 'Your activity history and timeline preferences.',
-            icon: 'icon-clock',
+            icon: 'clock',
             keys: ['timeline_activity', 'timeline_ext_state_cache', 'timeline_settings'],
         },
         other: {
             name: 'Other data',
             desc: 'Additional app state and preferences.',
-            icon: 'icon-dots',
+            icon: 'dots-circle1',
             keys: ['action_previous_state'],
         },
     };
     const CATEGORY_IDS = Object.keys(DATA_CATEGORIES);
 
-    // Safe notification helper
-    const notify = {
-        success: (msg) => {
-            if (typeof Status !== 'undefined' && Status.success) {
-                Status.success(msg);
-            }
-        },
-        error: (msg) => {
-            if (typeof Status !== 'undefined' && Status.error) {
-                Status.error(msg);
-            }
-        }
-    };
+    const notify = { success: msg => Status.success(msg), error: msg => Status.error(msg) };
 
     // =====================================================================
     // DOM
@@ -74,9 +62,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const restoreError      = document.getElementById('restore-error');
     const restoreChecks     = {}; // filled during render
 
-    const confirmDialog  = document.getElementById('confirm-dialog');
-    const confirmMessage = document.getElementById('confirm-dialog-message');
-    const confirmOk      = document.getElementById('confirm-ok');
 
     const loadingOverlay = document.getElementById('loading-overlay');
     const loadingText    = document.getElementById('loading-text');
@@ -86,58 +71,18 @@ document.addEventListener('DOMContentLoaded', () => {
     // =====================================================================
     let currentBackup = null;
 
-    // =====================================================================
-    // DIALOG WIRING (native <dialog>)
-    // =====================================================================
-    // Global Event Delegation for Close buttons [data-close]
-    document.addEventListener('click', (e) => {
-        const closeBtn = e.target.closest('[data-close]');
-        if (closeBtn) {
-            const dialog = closeBtn.closest('dialog');
-            if (dialog) dialog.close();
-        }
-    });
-
-    // Backdrop click closes dialogs
-    document.querySelectorAll('dialog.modal').forEach((dialog) => {
-        dialog.addEventListener('click', (e) => {
-            if (e.target === dialog) dialog.close();
-        });
-    });
-
     backupDialog.addEventListener('close', () => resetBackupDialog());
     restoreDialog.addEventListener('close', () => resetRestoreDialog());
 
     // =====================================================================
     // LOADING
     // =====================================================================
-    function showLoading(message = 'Working…') {
+    function showLoading(message = 'Working') {
         loadingText.textContent = message;
         loadingOverlay.hidden = false;
     }
     function hideLoading() {
         loadingOverlay.hidden = true;
-    }
-
-    // =====================================================================
-    // CONFIRM DIALOG
-    // =====================================================================
-    function showConfirm(message) {
-        return new Promise((resolve) => {
-            confirmMessage.textContent = message;
-            let result = false;
-
-            const onOk = () => { result = true; confirmDialog.close(); };
-            const onClose = () => {
-                confirmOk.removeEventListener('click', onOk);
-                confirmDialog.removeEventListener('close', onClose);
-                resolve(result);
-            };
-
-            confirmOk.addEventListener('click', onOk);
-            confirmDialog.addEventListener('close', onClose, { once: true });
-            confirmDialog.showModal();
-        });
     }
 
     // =====================================================================
@@ -209,47 +154,22 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!cat) return null;
 
         const label = document.createElement('label');
-        label.className = 'option';
+        label.className = 'choice option';
 
         const input = document.createElement('input');
         input.type = 'checkbox';
-        input.className = 'option-input';
         input.value = id;
         input.checked = checked;
         input.disabled = disabled;
 
-        const box = document.createElement('span');
-        box.className = 'option-box';
-
-        const iconWrap = document.createElement('span');
-        iconWrap.className = 'option-icon-wrap';
-        const icon = document.createElement('span');
-        icon.className = `icon ${cat.icon}`;
-        icon.setAttribute('aria-hidden', 'true');
-        iconWrap.appendChild(icon);
-
         const text = document.createElement('span');
         text.className = 'option-text';
+        text.append(Object.assign(document.createElement('span'), { textContent: cat.name }));
 
-        const name = document.createElement('span');
-        name.className = 'option-name';
-        name.textContent = cat.name;
-        text.appendChild(name);
+        const note = statusText || cat.desc;
+        if (note) text.append(Object.assign(document.createElement('span'), { className: 'option-desc', textContent: note }));
 
-        if (statusText) {
-            const status = document.createElement('span');
-            status.className = 'option-status';
-            status.textContent = statusText;
-            text.appendChild(status);
-        } else if (cat.desc) {
-            const desc = document.createElement('span');
-            desc.className = 'option-desc';
-            desc.textContent = cat.desc;
-            text.appendChild(desc);
-        }
-
-        box.append(iconWrap, text);
-        label.append(input, box);
+        label.append(input, ModIcon(cat.icon), text);
 
         return { label, input };
     }
@@ -302,7 +222,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        showLoading('Creating backup…');
+        showLoading('Creating backup');
         try {
             const data = await readCategories(selected);
             const timestamp = new Date();
@@ -453,7 +373,7 @@ document.addEventListener('DOMContentLoaded', () => {
         restoreError.hidden = true;
         restoreError.textContent = '';
 
-        showLoading('Reading backup file…');
+        showLoading('Reading backup file');
         try {
             const text = await file.text();
             const raw = JSON.parse(text);
@@ -497,7 +417,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        showLoading('Restoring data…');
+        showLoading('Restoring data');
         let successCount = 0;
         try {
             for (const id of selected) {
@@ -537,38 +457,28 @@ document.addEventListener('DOMContentLoaded', () => {
         for (const id of CATEGORY_IDS) {
             const cat = DATA_CATEGORIES[id];
 
-            const card = document.createElement('article');
-            card.className = 'data-card';
-
-            const iconWrap = document.createElement('span');
-            iconWrap.className = 'data-card-icon-wrap';
-            const icon = document.createElement('span');
-            icon.className = `icon ${cat.icon}`;
-            icon.setAttribute('aria-hidden', 'true');
-            iconWrap.appendChild(icon);
+            const row = document.createElement('article');
+            row.className = 'data-row';
 
             const body = document.createElement('div');
-            body.className = 'data-card-body';
+            body.className = 'data-row-text';
             const title = document.createElement('h3');
-            title.className = 'data-card-title';
+            title.className = 'action-title';
             title.textContent = cat.name;
             const desc = document.createElement('p');
-            desc.className = 'data-card-desc';
+            desc.className = 'action-text';
             desc.textContent = cat.desc;
             body.append(title, desc);
 
             const clearBtn = document.createElement('button');
             clearBtn.type = 'button';
-            clearBtn.className = 'btn-icon data-card-clear';
+            clearBtn.className = 'btn btn-ghost btn-icon';
             clearBtn.setAttribute('aria-label', `Clear ${cat.name}`);
-            const clearIcon = document.createElement('span');
-            clearIcon.className = 'icon icon-trash';
-            clearIcon.setAttribute('aria-hidden', 'true');
-            clearBtn.appendChild(clearIcon);
+            clearBtn.append(ModIcon('trash'));
             clearBtn.addEventListener('click', () => handleClearCategory(id));
 
-            card.append(iconWrap, body, clearBtn);
-            dataGrid.appendChild(card);
+            row.append(ModIcon(cat.icon), body, clearBtn);
+            dataGrid.appendChild(row);
         }
     }
 
@@ -576,12 +486,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const cat = DATA_CATEGORIES[id];
         if (!cat) return;
 
-        const confirmed = await showConfirm(
+        const confirmed = await ModConfirm(
             `This will permanently delete "${cat.name}" from this device. This cannot be undone.`
         );
         if (!confirmed) return;
 
-        showLoading('Clearing data…');
+        showLoading('Clearing data');
         try {
             await clearCategory(id);
             notify.success(`${cat.name} cleared.`);
@@ -596,10 +506,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // =====================================================================
     // INIT
     // =====================================================================
-    function init() {
-        renderBackupOptions();
-        buildDataGrid();
-    }
-
-    init();
+    renderBackupOptions();
+    buildDataGrid();
+    document.getElementById('footer-info').textContent = `Version ${chrome.runtime.getManifest().version}, \u00A9 ${new Date().getFullYear()} modcore`;
 });

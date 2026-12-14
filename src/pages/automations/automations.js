@@ -11,8 +11,6 @@ import {
 } from '../../background/automations-manager.js';
 import { loadProfileStore } from '../../shared/profiles.js';
 
-const FALLBACK_ICON = '../../shared/assets/icons/svg/updatelogo.svg';
-
 const ACTION_KINDS = {
     enable: { label: 'Enable extensions', targetType: 'extension' },
     disable: { label: 'Disable extensions', targetType: 'extension' },
@@ -43,26 +41,15 @@ const $ = (id) => document.getElementById(id);
 const byName = (a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
 const makeUid = () => Math.random().toString(36).slice(2, 8);
 
-function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = text;
-    return node;
-}
+const el = ModEl;
 
-function icon(name) {
-    const node = el('span', `icon icon-${name}`);
-    node.setAttribute('aria-hidden', 'true');
-    return node;
-}
-
-function iconButton(iconName, action, label, extraClass = '') {
-    const btn = el('button', `btn-icon ${extraClass}`.trim());
+function iconButton(iconName, action, label) {
+    const btn = el('button', 'btn btn-ghost btn-icon btn-sm');
     btn.type = 'button';
     btn.dataset.action = action;
     btn.title = label;
     btn.setAttribute('aria-label', label);
-    btn.append(icon(iconName));
+    btn.append(ModIcon(iconName));
     return btn;
 }
 
@@ -71,18 +58,25 @@ function labeled(text, control, className = 'field') {
     control.id ||= `f-${makeUid()}`;
     const label = el('label', 'label', text);
     label.htmlFor = control.id;
-    group.append(label, control);
+    group.append(label);
+    if (control.tagName === 'SELECT') {
+        const wrap = el('div', 'select-wrap');
+        wrap.append(control, ModIcon('arrow-down'));
+        group.append(wrap);
+    } else {
+        group.append(control);
+    }
     return group;
 }
 
 function select(className, options, value) {
-    const node = el('select', className);
+    const node = el('select', `select ${className}`);
     for (const [val, label] of Object.entries(options)) node.append(new Option(label, val, false, val === value));
     return node;
 }
 
 function timeInput(className, value) {
-    const node = el('input', className);
+    const node = el('input', `input ${className}`);
     node.type = 'time';
     node.value = value || '';
     return node;
@@ -101,8 +95,6 @@ const normalizeUrl = (value) => {
     const cleaned = stripProtocol(String(value ?? '').trim());
     return cleaned ? URL_PROTOCOL + cleaned : '';
 };
-
-const extensionIcon = (ext) => ext.icons?.at(-1)?.url || FALLBACK_ICON;
 
 async function loadData() {
     const [self, extensions, profileStore, local] = await Promise.all([
@@ -139,20 +131,6 @@ async function guarded(task, failureMessage) {
     }
 }
 
-function confirmDialog({ title = 'Please confirm', message, confirmLabel = 'Confirm', danger = true }) {
-    return new Promise(resolve => {
-        const dialog = $('confirm-dialog');
-        $('confirm-title').textContent = title;
-        $('confirm-message').textContent = message;
-        const ok = $('confirm-ok');
-        ok.textContent = confirmLabel;
-        ok.className = `btn ${danger ? 'danger' : 'primary'}`;
-        dialog.returnValue = '';
-        dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true });
-        dialog.showModal();
-    });
-}
-
 function describeAction(action) {
     if (action.targetType === 'profile') {
         const profile = state.profiles.find(p => p.id === action.targetIds?.[0]);
@@ -175,91 +153,81 @@ function describeAction(action) {
 
 const conditionIcon = (c) => (c.type === 'url' ? 'link' : 'clock');
 
-function chip(iconName, text, title) {
-    const node = el('span', 'chip');
-    node.append(icon(iconName), text);
+/** One line of a rule: a small icon and a sentence. */
+function item(iconName, text, { title, missing = false } = {}) {
+    const node = el('span', missing ? 'rule-item is-missing' : 'rule-item');
+    node.append(ModIcon(iconName, 'sm'), el('span', null, text));
     if (title) node.title = title;
     return node;
 }
 
-function conditionChips(conditions) {
-    const nodes = [];
-    conditions.forEach((c, i) => {
-        if (i) nodes.push(el('span', 'chip-joiner', 'AND'));
-        nodes.push(chip(conditionIcon(c), describeCondition(c)));
-    });
-    return nodes;
-}
+const conditionItems = (conditions) => conditions.map(c => item(conditionIcon(c), describeCondition(c)));
 
-function actionChips(actions) {
+function actionItems(actions) {
     return actions.map(a => {
         const d = describeAction(a);
-        return chip(d.icon, d.text, d.title);
+        return item(d.icon, d.text, { title: d.title, missing: d.missing });
     });
-}
-
-function ruleLine(label, nodes) {
-    const line = el('div', 'rule-line');
-    const chips = el('div', 'chips');
-    chips.append(...nodes);
-    line.append(el('span', 'rule-label', label), chips);
-    return line;
 }
 
 const hasMissingTargets = (rule) => (rule.actions ?? []).some(a => describeAction(a).missing);
 
 function ruleMeta(rule) {
     const stats = state.stats[rule.id];
-    if (!stats?.runs) return 'Has not run yet';
-    return `Ran ${stats.runs} time${stats.runs === 1 ? '' : 's'} · last ${timeAgo(stats.lastRun)}`;
+    return stats?.runs ? `Last run ${timeAgo(stats.lastRun)}` : '';
+}
+
+function ruleLine(label, text, missing = false) {
+    const line = el('p', missing ? 'rule-line is-missing' : 'rule-line');
+    line.append(el('span', 'rule-label', label), el('span', 'rule-text', text));
+    line.title = text;
+    return line;
 }
 
 function buildRuleCard(rule) {
     const selected = state.selected.has(rule.id);
-    const card = el('li', `rule-card${rule.enabled ? '' : ' is-disabled'}${selected ? ' is-selected' : ''}`);
+    const card = el('div', `rule-card${rule.enabled ? '' : ' is-disabled'}${selected ? ' is-selected' : ''}`);
     card.dataset.ruleId = rule.id;
 
+    const checkLabel = el('label', 'choice');
     const check = el('input', 'rule-check');
     check.type = 'checkbox';
     check.checked = selected;
     check.setAttribute('aria-label', `Select "${rule.name}"`);
+    checkLabel.append(check);
 
     const head = el('div', 'rule-head');
     head.append(el('h3', 'rule-name', rule.name));
-    if (!rule.enabled) head.append(el('span', 'badge off', 'Off'));
     if (hasMissingTargets(rule)) {
-        const warn = el('span', 'badge warning', 'Missing target');
+        const warn = el('span', 'badge badge-danger', 'Missing target');
         warn.title = 'An extension or profile used by this rule no longer exists.';
         head.append(warn);
     }
+    const meta = ruleMeta(rule);
+    if (meta) head.append(el('span', 'rule-meta', meta));
 
     const main = el('div', 'rule-main');
     main.append(
         head,
-        ruleLine('When', conditionChips(getConditions(rule.trigger))),
-        ruleLine('Then', actionChips(rule.actions ?? [])),
-        el('p', 'rule-meta', ruleMeta(rule)),
+        ruleLine('When', getConditions(rule.trigger).map(describeCondition).join(', ')),
+        ruleLine('Then', (rule.actions ?? []).map(a => describeAction(a).text).join(', '), hasMissingTargets(rule)),
     );
 
-    const toggle = el('label', 'switch');
-    toggle.title = rule.enabled ? 'Disable rule' : 'Enable rule';
+    const toggle = el('label', 'choice switch');
+    toggle.title = rule.enabled ? 'Turn off' : 'Turn on';
     const toggleInput = el('input', 'rule-toggle');
     toggleInput.type = 'checkbox';
     toggleInput.checked = rule.enabled;
     toggleInput.setAttribute('role', 'switch');
     toggleInput.setAttribute('aria-label', `Enable "${rule.name}"`);
-    toggle.append(toggleInput, el('span', 'slider'));
+    toggle.append(toggleInput);
 
+    const more = iconButton('dots-circle1', 'more', 'More actions');
+    more.setAttribute('aria-haspopup', 'menu');
     const controls = el('div', 'rule-controls');
-    controls.append(
-        toggle,
-        iconButton('refresh', 'run', 'Run now'),
-        iconButton('copy', 'duplicate', 'Duplicate'),
-        iconButton('edit', 'edit', 'Edit'),
-        iconButton('trash', 'delete', 'Delete', 'danger'),
-    );
+    controls.append(toggle, iconButton('edit', 'edit', 'Edit'), more);
 
-    card.append(check, main, controls);
+    card.append(checkLabel, main, controls);
     return card;
 }
 
@@ -284,24 +252,21 @@ function visibleRules() {
 function renderList() {
     const total = state.rules.length;
     const rules = visibleRules();
+    const enabled = state.rules.filter(r => r.enabled).length;
 
     $('empty-state').hidden = total > 0;
     $('toolbar').hidden = total === 0;
     $('no-results').hidden = !(total > 0 && rules.length === 0);
     $('list-header').hidden = rules.length === 0;
-    $('list-count').textContent = `${rules.length} of ${total} rule${total === 1 ? '' : 's'}`;
-
-    const enabled = state.rules.filter(r => r.enabled).length;
+    syncFilterUI();
     $('rules-summary').textContent = total
-        ? `${enabled} of ${total} rule${total === 1 ? '' : 's'} active.`
-        : 'Automatically enable, disable, or apply profiles based on time or the sites you visit.';
+        ? `${total} rule${total === 1 ? '' : 's'}, ${enabled} active${rules.length < total ? `, ${rules.length} shown` : ''}.`
+        : 'Automatically enable, disable or apply profiles based on time or the sites you visit.';
     const count = $('rules-count');
     count.hidden = total === 0;
     count.textContent = String(total);
 
-    const fragment = document.createDocumentFragment();
-    rules.forEach(rule => fragment.append(buildRuleCard(rule)));
-    $('rules-list').replaceChildren(fragment);
+    $('rules-list').replaceChildren(...rules.map(buildRuleCard));
     updateSelectionUI();
 }
 
@@ -313,6 +278,7 @@ function updateSelectionUI() {
     all.indeterminate = selectedVisible > 0 && selectedVisible < ids.length;
 
     const count = state.selected.size;
+    $('rules-list').classList.toggle('is-selecting', count > 0);
     $('bulk-bar').hidden = count === 0 || state.panel !== 'rules';
     $('bulk-count').textContent = `${count} selected`;
 }
@@ -349,11 +315,7 @@ function duplicateRule(rule) {
 }
 
 async function deleteRules(ids, label) {
-    const ok = await confirmDialog({
-        title: 'Delete rules',
-        message: `Delete ${label}? This cannot be undone.`,
-        confirmLabel: 'Delete',
-    });
+    const ok = await ModConfirm(`Delete ${label}? This cannot be undone.`, { title: 'Delete rules', ok: 'Delete' });
     if (!ok) return;
     const set = new Set(ids);
     set.forEach(id => state.selected.delete(id));
@@ -374,11 +336,29 @@ function onListClick(e) {
         return;
     }
     switch (e.target.closest('[data-action]')?.dataset.action) {
-        case 'run': runRule(rule); break;
-        case 'duplicate': duplicateRule(rule); break;
+        case 'more': openRowMenu(e.target.closest('[data-action]'), rule); break;
         case 'edit': openEditor(rule); break;
-        case 'delete': deleteRules([rule.id], `"${rule.name}"`); break;
     }
+}
+
+let menuRule = null;
+
+function openRowMenu(button, rule) {
+    const menu = $('row-menu');
+    menuRule = rule;
+    const r = button.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, r.right - 180)}px`;
+    menu.style.top = `${r.bottom + 4}px`;
+    menu.showPopover();
+}
+
+function onRowMenuClick(e) {
+    const choice = e.target.closest('[data-menu]')?.dataset.menu;
+    $('row-menu').hidePopover();
+    if (!choice || !menuRule) return;
+    if (choice === 'run') runRule(menuRule);
+    else if (choice === 'duplicate') duplicateRule(menuRule);
+    else deleteRules([menuRule.id], `"${menuRule.name}"`);
 }
 
 function onListChange(e) {
@@ -395,7 +375,6 @@ function showPanel(name) {
     $('panel-editor').hidden = name !== 'editor';
     document.querySelectorAll('.nav-item[data-nav]').forEach(btn => {
         const active = btn.dataset.nav === name;
-        btn.classList.toggle('is-active', active);
         if (active) btn.setAttribute('aria-current', 'page');
         else btn.removeAttribute('aria-current');
     });
@@ -415,7 +394,7 @@ function daySelector(days) {
         item.append(input, el('span', null, label));
         wrap.append(item);
     });
-    const presets = el('div', 'day-presets');
+    const presets = el('div', 'inline');
     for (const [label, preset] of [['Weekdays', [1, 2, 3, 4, 5]], ['Weekends', [0, 6]], ['Every day', [0, 1, 2, 3, 4, 5, 6]]]) {
         const btn = el('button', 'link-btn', label);
         btn.type = 'button';
@@ -425,7 +404,7 @@ function daySelector(days) {
         });
         presets.append(btn);
     }
-    wrap.append(presets);
+    wrap.presets = presets;
     return wrap;
 }
 
@@ -450,13 +429,11 @@ function buildConditionFields(cond) {
         const box = el('div', 'url-input');
         box.append(el('span', 'prefix', URL_PROTOCOL), input);
 
-        const urlGroup = el('div', 'field');
-        urlGroup.style.flex = '2 1 220px';
-        const urlLabel = el('span', 'label', 'URL');
-        urlGroup.append(urlLabel, box);
+        const urlGroup = el('div', 'field wide');
+        urlGroup.append(el('span', 'label', 'URL'), box);
 
         const row = el('div', 'row');
-        row.append(urlGroup, labeled('Match', select('cond-match', MATCH_TYPES, cond.matchType || 'contains')));
+        row.append(labeled('Match', select('cond-match', MATCH_TYPES, cond.matchType || 'contains')), urlGroup);
         wrap.append(row);
         return wrap;
     }
@@ -470,10 +447,13 @@ function buildConditionFields(cond) {
             labeled('End', timeInput('cond-end', cond.endTime)),
         );
     }
-    const days = el('div', 'field');
-    days.append(el('span', 'label', 'Days'), daySelector(cond.days ?? [1, 2, 3, 4, 5]));
+    const picker = daySelector(cond.days ?? [1, 2, 3, 4, 5]);
+    const head = el('div', 'field-head');
+    head.append(el('span', 'label', 'Days'), picker.presets);
+    const days = el('div', 'field wide');
+    days.append(head, picker);
     wrap.append(row, days);
-    if (cond.type === 'time_range') wrap.append(el('p', 'muted small cond-hint'));
+    if (cond.type === 'time_range') wrap.append(el('p', 'cond-hint'));
     return wrap;
 }
 
@@ -490,7 +470,7 @@ function buildConditionCard(cond) {
     card.dataset.type = cond.type;
 
     const head = el('div', 'sub-head');
-    head.append(el('span', 'sub-badge'), iconButton('trash', 'remove', 'Remove condition', 'danger'));
+    head.append(el('span', 'badge sub-badge'), iconButton('trash', 'remove', 'Remove condition'));
 
     const fields = el('div', 'cond-fields');
     fields.append(buildConditionFields(cond));
@@ -534,7 +514,7 @@ function buildPicker(kind, selectedIds) {
     const known = isProfile ? state.profiles : state.extensions;
     const missing = selectedIds
         .filter(id => !known.some(item => item.id === id))
-        .map(id => ({ id, name: `Unavailable (${id.slice(0, 8)}…)`, unavailable: true }));
+        .map(id => ({ id, name: `Unavailable (${id.slice(0, 8)})`, unavailable: true }));
     const items = [...known, ...missing];
     const group = `pick-${makeUid()}`;
 
@@ -542,14 +522,14 @@ function buildPicker(kind, selectedIds) {
     const bar = el('div', 'picker-bar');
     const search = el('input');
     search.type = 'search';
-    search.placeholder = isProfile ? 'Search profiles…' : 'Search extensions…';
+    search.placeholder = isProfile ? 'Search profiles' : 'Search extensions';
     search.setAttribute('aria-label', search.placeholder);
     const count = el('span', 'picker-count');
     bar.append(search);
 
     const list = el('div', 'picker-list');
     const rows = items.map(item => {
-        const row = el('label', 'picker-item');
+        const row = el('label', 'choice picker-item');
         const input = el('input');
         input.type = isProfile ? 'radio' : 'checkbox';
         input.name = group;
@@ -557,11 +537,9 @@ function buildPicker(kind, selectedIds) {
         input.checked = selectedIds.includes(item.id);
         row.append(input);
         if (!isProfile && !item.unavailable) {
-            const img = el('img');
-            img.alt = '';
-            img.src = extensionIcon(item);
-            img.addEventListener('error', () => { img.src = FALLBACK_ICON; }, { once: true });
-            row.append(img);
+            const box = el('span');
+            ModExtIcon(box, item.icons);
+            row.append(box);
         }
         row.append(el('span', null, item.name || 'Unnamed'));
         row.dataset.name = (item.name || '').toLowerCase();
@@ -609,13 +587,13 @@ function buildActionCard(action) {
     card.dataset.kind = actionKind(action);
 
     const head = el('div', 'sub-head');
-    head.append(el('span', 'sub-badge'), iconButton('trash', 'remove', 'Remove action', 'danger'));
+    head.append(el('span', 'badge sub-badge'), iconButton('trash', 'remove', 'Remove action'));
 
     const kindSelect = select('action-kind', Object.fromEntries(
         Object.entries(ACTION_KINDS).map(([k, v]) => [k, v.label])
     ), card.dataset.kind);
 
-    const picker = el('div', 'field');
+    const picker = el('div', 'field wide');
     const label = el('span', 'label', 'Targets');
     const mount = el('div', 'action-picker');
     mount.append(buildPicker(card.dataset.kind, action.targetIds ?? []));
@@ -661,14 +639,14 @@ function renderSummary() {
     const draft = readForm();
     const block = (title, nodes, emptyText) => {
         const wrap = el('div', 'summary-block');
-        const chips = el('div', 'chips');
-        chips.append(...(nodes.length ? nodes : [el('span', 'muted small', emptyText)]));
-        wrap.append(el('span', 'rule-label', title), chips);
+        const items = el('div', 'rule-items');
+        items.append(...(nodes.length ? nodes : [el('span', 'hint', emptyText)]));
+        wrap.append(el('span', 'rule-label', title), items);
         return wrap;
     };
     $('summary').replaceChildren(
-        block('When', conditionChips(draft.conditions), 'Add a condition'),
-        block('Then', actionChips(draft.actions), 'Add an action'),
+        block('When', conditionItems(draft.conditions), 'Add a condition'),
+        block('Then', actionItems(draft.actions), 'Add an action'),
     );
     $('rule-enabled-label').textContent = draft.enabled ? 'Enabled' : 'Disabled';
 
@@ -791,12 +769,7 @@ async function onSubmit(e) {
     const conflicts = findConflicts(rule);
     if (conflicts.length) {
         const names = conflicts.map(r => `"${r.name}"`).join(', ');
-        const proceed = await confirmDialog({
-            title: 'Possible conflict',
-            message: `This rule can run at the same time as ${names} and undo its changes. Save anyway?`,
-            confirmLabel: 'Save anyway',
-            danger: false,
-        });
+        const proceed = await ModConfirm(`This rule can run at the same time as ${names} and undo its changes. Save anyway?`, { title: 'Possible conflict', ok: 'Save anyway' });
         if (!proceed) return;
     }
 
@@ -835,11 +808,7 @@ const isDirty = () => state.panel === 'editor' && state.baseline && JSON.stringi
 
 async function leaveEditor() {
     if (isDirty()) {
-        const discard = await confirmDialog({
-            title: 'Discard changes?',
-            message: 'You have unsaved changes to this rule.',
-            confirmLabel: 'Discard',
-        });
+        const discard = await ModConfirm('You have unsaved changes to this rule.', { title: 'Discard changes?', ok: 'Discard' });
         if (!discard) return false;
     }
     state.baseline = '';
@@ -885,10 +854,9 @@ function syncFilterUI() {
     $('filter-count').textContent = String(active);
 }
 
-function resetFilters() {
-    state.filters = { ...state.filters, ...DEFAULT_FILTERS, query: '' };
-    $('rule-search').value = '';
-    syncFilterUI();
+function resetFilters({ search = false } = {}) {
+    state.filters = { ...state.filters, ...DEFAULT_FILTERS, ...(search && { query: '' }) };
+    if (search) $('rule-search').value = '';
     renderList();
 }
 
@@ -908,19 +876,15 @@ function bindEvents() {
     $('filter-btn').addEventListener('click', () => $('filter-sheet').showModal());
     $('filter-close').addEventListener('click', () => $('filter-sheet').close());
     $('filter-done').addEventListener('click', () => $('filter-sheet').close());
-    $('filter-reset').addEventListener('click', () => {
-        state.filters = { ...state.filters, ...DEFAULT_FILTERS };
-        syncFilterUI();
-        renderList();
-    });
+    $('filter-reset').addEventListener('click', () => resetFilters());
     $('filter-sheet').addEventListener('change', (e) => {
         const match = /^filter-(\w+)$/.exec(e.target.name ?? '');
         if (!match) return;
         state.filters[match[1]] = e.target.value;
-        syncFilterUI();
         renderList();
     });
-    $('clear-filters-btn').addEventListener('click', resetFilters);
+    $('clear-filters-btn').addEventListener('click', () => resetFilters({ search: true }));
+    $('row-menu').addEventListener('click', onRowMenuClick);
 
     $('rules-list').addEventListener('click', onListClick);
     $('rules-list').addEventListener('change', onListChange);
@@ -968,9 +932,12 @@ function bindEvents() {
 
     document.addEventListener('keydown', onKeydown);
     window.addEventListener('beforeunload', (e) => { if (isDirty()) e.preventDefault(); });
+    // Rule stats change on every run, so batch rapid storage updates into one reload.
+    let reloadTimer;
     chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local' || !(changes[RULES_STORAGE_KEY] || changes[RULE_STATS_KEY])) return;
-        loadData().then(renderList).catch(console.error);
+        clearTimeout(reloadTimer);
+        reloadTimer = setTimeout(() => loadData().then(renderList).catch(console.error), 200);
     });
 }
 
